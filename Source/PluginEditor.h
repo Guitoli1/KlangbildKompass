@@ -9,10 +9,6 @@ namespace kompass
 const juce::Colour colourA { 0xffff7a5c }, colourB { 0xff9ddc62 }, colourMix { 0xfff6ead0 }, colourHover { 0xff8fc7e8 };
 
 //==============================================================================
-// Farbe nach Zerre: blau (clean) über grün und gold bis rot (High-Gain)
-juce::Colour gainColour (float gain);
-
-//==============================================================================
 // Das große Sichtfenster: Kurve (mit ziehbaren EQ-Punkten), Zerre oder Karte aller Profile
 class Display : public juce::Component, public juce::SettableTooltipClient
 {
@@ -53,7 +49,6 @@ private:
     juce::Rectangle<float> thdArea() const { const auto r = plot(); return r.withHeight (r.getHeight() * 0.60f); }
     juce::Rectangle<float> outArea() const { const auto r = plot(); return r.withTrimmedTop (r.getHeight() * 0.60f + 22.0f); }
     float xForLevel (float db) const { const auto r = plot(); return r.getX() + r.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 48.0f) / 48.0f); }
-    static float gainPosition (float gain);                         // fünf gleich hohe Zonen von Clean bis High-Gain
 
     juce::Path curvePath (const irtools::Curve&) const;
     void paintCurve (juce::Graphics&);

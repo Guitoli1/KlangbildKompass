@@ -1,35 +1,17 @@
 #pragma once
 
 // Misst, wie ein NAM-Profil klingt und reagiert: Frequenzgang bei leisem und lautem Spiel, Verzerrung und
-// Ausgangspegel über dem Eingangspegel. Ohne Oberfläche und ohne Klangbild Kompass benutzbar.
+// Ausgangspegel über dem Eingangspegel. Die Messwerte selbst beschreibt NamData.h.
 
 #include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
 #include "NAM/dsp.h"
 #include "NAM/get_dsp.h"
-#include "IrTools.h"
+#include "NamData.h"
 #include "LoudnessDsp.h"
 
 namespace kompass
 {
-constexpr int numLevels = 17;                                       // −48 … 0 dBFS in 3-dB-Schritten
-inline float levelDb (int i) { return -48.0f + 3.0f * (float) i; }
-constexpr int impulseLength = 1024;
-constexpr double softDb = -36.0, loudDb = -18.0;                     // Effektivwert des Testrauschens
-
-struct Measurement
-{
-    irtools::Curve loud {}, soft {};                                // Frequenzgang, Mittel 100 Hz – 5 kHz = 0 dB
-    std::array<float, numLevels> thd {};                            // Verzerrung in % (Oberwellen und Rauschen gegen Gesamtsignal)
-    std::array<float, numLevels> out {};                            // Ausgangspegel in dB
-    std::array<float, impulseLength> impulse {};                    // linearer Anteil bei lautem Spiel, auf 48 kHz
-    float lufs = -18.0f;                                            // Lautheit bei lautem Spiel
-    float gain = 0;                                                 // 0 (clean) … 100 (High-Gain)
-    float dynamics = 100;                                           // 100 % = leise bleibt so leise, wie gespielt; 0 % = immer gleich laut
-    float bright = 0, body = 0;
-    float cab = 0;                                                  // 1 = Lautsprecher und Mikrofon stecken schon im Profil
-};
-
 // Wie zerklüftet die Kurve zwischen 400 Hz und 5 kHz ist (Abweichung in dB von ihrem gleitenden Mittel über gut eine Oktave).
 // Ein Lautsprecher vor dem Mikrofon macht viele kleine Berge und Täler, ein Amp allein nicht.
 inline float ripple (const irtools::Curve& c)
@@ -47,8 +29,6 @@ inline float ripple (const irtools::Curve& c)
     }
     return std::sqrt (e / (float) n);
 }
-
-inline const char* gainName (float g) { return g < 22.0f ? "Clean" : g < 45.0f ? "Angezerrt" : g < 76.0f ? "Crunch" : g < 88.0f ? "Lead" : "High-Gain"; }   // Grenzen an 259 echten Profilen geeicht
 
 // Rosa Rauschen, bandbegrenzt auf 25 Hz – 18 kHz, gleichbleibend (fester Startwert), Effektivwert 1
 inline std::vector<double> testNoise (int n, double sr)
@@ -180,22 +160,4 @@ inline bool measure (nam::DSP& model, double sr, Measurement& m, const std::func
     return true;
 }
 
-// Lautheit bei einem bestimmten Spielpegel (Effektivwert in dBFS): Clean-Amps folgen dem Anschlag, High-Gain kaum
-inline float loudnessAt (const Measurement& m, float rmsDb)
-{
-    auto at = [&m] (float peakDb)
-    {
-        const float x = juce::jlimit (0.0f, (float) (numLevels - 1), (peakDb + 48.0f) / 3.0f);
-        const int i = juce::jmin (numLevels - 2, (int) x);
-        return m.out[(size_t) i] + (x - (float) i) * (m.out[(size_t) i + 1] - m.out[(size_t) i]);
-    };
-    return m.lufs + at (rmsDb + 3.0f) - at ((float) loudDb + 3.0f);
-}
-
-// Wie verschieden zwei Profile klingen (für „Ähnlich wie A“)
-inline float distance (const Measurement& a, const Measurement& b)
-{
-    const float g = (a.gain - b.gain) * 0.12f, d = (a.dynamics - b.dynamics) * 0.05f, t = irtools::distance (a.loud, b.loud);
-    return std::sqrt (g * g + d * d + t * t);
-}
 } // namespace kompass

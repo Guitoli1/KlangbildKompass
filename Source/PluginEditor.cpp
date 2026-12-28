@@ -188,7 +188,7 @@ void KompassAudioProcessorEditor::rowMenu (int row)
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<KompassAudioProcessorEditor> (this), e = rows[(size_t) row]] (int r)
     {
         if (safe == nullptr) return;
-        if (r == 1 || r == 2) safe->proc.loadProfile (r - 1, e->file);
+        if (r == 1 || r == 2) { if (safe->proc.loadProfile (r - 1, e->file)) kompass::rememberAmp (e->file); }
         if (r == 3) e->file.revealToUser();
     });
 }
@@ -245,7 +245,7 @@ void KompassAudioProcessorEditor::updateRows()
 }
 
 void KompassAudioProcessorEditor::pick (int row) { if (juce::isPositiveAndBelow (row, (int) rows.size())) pick (rows[(size_t) row]); }
-void KompassAudioProcessorEditor::pick (EntryPtr e) { proc.loadProfile (target, e->file); }
+void KompassAudioProcessorEditor::pick (EntryPtr e) { if (proc.loadProfile (target, e->file)) kompass::rememberAmp (e->file); }
 
 void KompassAudioProcessorEditor::step (int delta)
 {
@@ -408,7 +408,7 @@ void KompassAudioProcessorEditor::filesDropped (const juce::StringArray& files, 
     {
         const juce::File f (path);
         if (f.isDirectory()) { setFolder (f); return; }
-        if (kompass::Library::isNamFile (f) && n++ < 2) { proc.loadProfile (s, f); s = 1 - s; }
+        if (kompass::Library::isNamFile (f) && n++ < 2) { if (proc.loadProfile (s, f)) kompass::rememberAmp (f); s = 1 - s; }
     }
 }
 

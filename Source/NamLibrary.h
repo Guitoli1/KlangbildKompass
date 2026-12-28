@@ -20,79 +20,6 @@ struct Entry
 };
 using EntryPtr = std::shared_ptr<const Entry>;
 
-//==============================================================================
-// Gemerkte Messungen. Schlüssel: Pfad, Größe und Änderungszeit
-class Cache
-{
-public:
-    struct Item { Measurement m; juce::String gear; bool broken = false; };
-    static Cache& get() { static Cache c; return c; }
-
-    static juce::String key (const juce::File& f) { return f.getFullPathName() + "|" + juce::String (f.getSize()) + "|" + juce::String (f.getLastModificationTime().toMilliseconds()); }
-    bool find (const juce::File& f, Item& out)
-    {
-        const juce::ScopedLock sl (lock);
-        const auto it = items.find (key (f));
-        if (it == items.end()) return false;
-        out = it->second; return true;
-    }
-    void add (const juce::File& f, const Item& i) { const juce::ScopedLock sl (lock); items[key (f)] = i; dirty = true; }
-
-    void save()
-    {
-        const juce::ScopedLock sl (lock);
-        if (! dirty) return;
-        juce::InterProcessLock ipl ("KlangbildKompassMessungen");
-        const juce::InterProcessLock::ScopedLockType guard (ipl);
-        auto mine = items;
-        load();                                      // was andere Programme inzwischen gemessen haben, behalten
-        for (auto& [k, v] : mine) items[k] = v;
-        file().getParentDirectory().createDirectory();
-        const juce::TemporaryFile tmp (file());
-        {
-            juce::FileOutputStream os (tmp.getFile());
-            if (! os.openedOk()) return;
-            os.writeInt (magic); os.writeInt ((int) sizeof (Measurement)); os.writeInt ((int) items.size());
-            for (auto& [k, v] : items) { os.writeString (k); os.writeString (v.gear); os.writeBool (v.broken); os.write (&v.m, sizeof (Measurement)); }
-            os.flush();
-            if (os.getStatus().failed()) return;
-        }
-        if (tmp.overwriteTargetFileWithTemporary()) dirty = false;
-    }
-
-    static juce::File file() { return folder().getChildFile ("Kompass-Messungen.bin"); }
-    static juce::File folder()
-    {
-       #if JUCE_MAC
-        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/Klangbild");
-       #else
-        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Klangbild");
-       #endif
-    }
-
-private:
-    static constexpr int magic = 0x4b4b0001;         // letzte Stellen: Fassung der Messung
-    static_assert (std::is_trivially_copyable_v<Measurement>);
-    Cache() { load(); }
-    void load()
-    {
-        juce::FileInputStream is (file());
-        if (! is.openedOk() || is.readInt() != magic || is.readInt() != (int) sizeof (Measurement)) return;
-        const int n = is.readInt();
-        for (int i = 0; i < n && ! is.isExhausted(); ++i)
-        {
-            const auto k = is.readString();
-            Item it;
-            it.gear = is.readString(); it.broken = is.readBool();
-            if (is.read (&it.m, sizeof (Measurement)) != (int) sizeof (Measurement)) break;
-            items[k] = it;
-        }
-    }
-    juce::CriticalSection lock;
-    std::map<juce::String, Item> items;
-    bool dirty = false;
-};
-
 // Ein Profil messen – oder das gemerkte Ergebnis nehmen
 inline Cache::Item measureFile (const juce::File& f, const std::function<bool()>& stop = {})
 {
@@ -147,20 +74,7 @@ public:
     std::vector<EntryPtr> snapshot() const { const juce::ScopedLock sl (lock); return entries; }
     std::atomic<int> version { 0 }, done { 0 }, total { 0 }, broken { 0 };
 
-    static juce::PropertiesFile& settings()
-    {
-        static juce::PropertiesFile file ([]
-        {
-            juce::PropertiesFile::Options o;
-            o.applicationName = "KlangbildKompass";
-            o.filenameSuffix = ".settings";
-            o.folderName = "Klangbild";
-            o.osxLibrarySubFolder = "Application Support";
-            o.millisecondsBeforeSaving = 300;
-            return o;
-        }());
-        return file;
-    }
+    static juce::PropertiesFile& settings() { return kompass::settings(); }
     static bool isFavourite (const juce::File& f) { return favourites().count (f.getFullPathName()) > 0; }
     static void toggleFavourite (const juce::File& f)
     {
@@ -237,5 +151,32 @@ private:
     juce::File root;
     mutable juce::CriticalSection lock;
     std::vector<EntryPtr> entries;
+};
+
+//==============================================================================
+// Vermisst einzelne Profile im Hintergrund, z. B. einen Amp, der nicht über die Karte geladen wurde
+class Probe : private juce::Thread
+{
+public:
+    Probe() : juce::Thread ("Klangbild Amp-Messung") {}
+    ~Probe() override { stopThread (10000); }
+    void start (const juce::File& f)
+    {
+        { const juce::ScopedLock sl (lock); waiting.addIfNotAlreadyThere (f); }
+        startThread (juce::Thread::Priority::low);
+    }
+private:
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            juce::File f;
+            { const juce::ScopedLock sl (lock); if (waiting.isEmpty()) break; f = waiting.removeAndReturn (0); }
+            measureFile (f, [this] { return threadShouldExit(); });
+            Cache::get().save();
+        }
+    }
+    juce::CriticalSection lock;
+    juce::Array<juce::File> waiting;
 };
 } // namespace kompass

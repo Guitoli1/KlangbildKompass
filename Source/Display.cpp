@@ -5,16 +5,6 @@ namespace kompass
 {
 static juce::String hz (double f) { return f >= 1000 ? juce::String (f / 1000.0, f >= 10000 ? 1 : 2).replaceCharacter ('.', ',') + " kHz" : juce::String (juce::roundToInt (f)) + " Hz"; }
 
-juce::Colour gainColour (float gain)
-{
-    static const std::pair<float, juce::Colour> stops[] = { { 0.0f, juce::Colour (0xff8cc4ec) }, { 30.0f, juce::Colour (0xff9bd67a) }, { 60.0f, juce::Colour (0xffe9c25a) },
-                                                            { 82.0f, juce::Colour (0xffe9904a) }, { 100.0f, juce::Colour (0xffe8483a) } };
-    for (int i = 1; i < 5; ++i)
-        if (gain <= stops[i].first || i == 4)
-            return stops[i - 1].second.interpolatedWith (stops[i].second, juce::jlimit (0.0f, 1.0f, (gain - stops[i - 1].first) / (stops[i].first - stops[i - 1].first)));
-    return stops[4].second;
-}
-
 void Display::setEntries (std::vector<EntryPtr> e)
 {
     entries.clear();
@@ -39,15 +29,6 @@ void Display::setInputLevel (float db, bool)
     level = juce::jmax (db, level - 1.2f);
     held = juce::jmax (db, held - 0.12f);
     if (mode == drive && (std::abs (before2 - level) > 0.05f || std::abs (h - held) > 0.05f) && held > -60.0f) repaint();
-}
-
-float Display::gainPosition (float gain)
-{
-    const float edge[] = { 0.0f, 22.0f, 45.0f, 76.0f, 88.0f, 100.0f };
-    for (int i = 0; i < 5; ++i)
-        if (gain <= edge[i + 1] || i == 4)
-            return ((float) i + juce::jlimit (0.0f, 1.0f, (gain - edge[i]) / (edge[i + 1] - edge[i]))) / 5.0f;
-    return 1.0f;
 }
 
 juce::Point<float> Display::dotPosition (const Measurement& m) const
