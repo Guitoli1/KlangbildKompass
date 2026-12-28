@@ -6,7 +6,7 @@ using kompass::EntryPtr;
 namespace
 {
 juce::String u (const char* s) { return juce::String::fromUTF8 (s); }
-enum Sort { byName = 1, cleanFirst, gainFirst, darkFirst, brightFirst, dynamicFirst, likeA };
+enum Sort { byName = 1, cleanFirst, gainFirst, darkFirst, brightFirst, dynamicFirst, likeA, partnerBalanced, partnerClearer, partnerThicker };
 }
 
 KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor& p)
@@ -31,8 +31,8 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     resetBtn.setButtonText (u ("ZURÜCKSETZEN"));
     resetBtn.setTooltip (u ("Beide EQs auf neutral stellen"));
 
-    const char* modes[] = { "Kurve", "Zerre", "Karte" };
-    for (int i = 0; i < 3; ++i)
+    const char* modes[] = { "Kurve", "Zerre", "Karte", "Gain" };
+    for (int i = 0; i < 4; ++i)
         setupButton (modeBtns[(size_t) i], modes[i], [this, i] { setMode ((kompass::Display::Mode) i); });
     for (int s = 0; s < 2; ++s)
         setupButton (clearBtns[(size_t) s], "Leeren", [this, s] { proc.clearProfile (s); refresh(); });
@@ -56,8 +56,22 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     sortBox.addItem ("Hell zuerst", brightFirst);
     sortBox.addItem ("Dynamisch zuerst", dynamicFirst);
     sortBox.addItem (u ("Ähnlich wie A"), likeA);
+    sortBox.addSeparator();
+    sortBox.addSectionHeading ("Partner zum Mischen");
+    sortBox.addItem ("Partner: ausgewogen", partnerBalanced);
+    sortBox.addItem ("Partner: mehr Klarheit", partnerClearer);
+    sortBox.addItem ("Partner: mehr Druck", partnerThicker);
     sortBox.setSelectedId (byName, juce::dontSendNotification);
-    sortBox.onChange = [this] { updateRows(); list.scrollToEnsureRowIsOnscreen (0); };
+    sortBox.onChange = [this]
+    {
+        if (sortBox.getSelectedId() >= partnerBalanced)
+        {
+            // Gesucht wird für das freie Fach; sind beide belegt, für das gewählte
+            if (view.slot[0].loaded != view.slot[1].loaded) setTarget (view.slot[0].loaded ? 1 : 0);
+            else if (! view.slot[0].loaded) say (u ("Lade erst ein Profil, dann suche ich ihm einen Partner"));
+        }
+        updateRows(); list.scrollToEnsureRowIsOnscreen (0);
+    };
     addAndMakeVisible (sortBox);
 
     list.setRowHeight (42);
@@ -68,6 +82,11 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
 
     display.onPick = [this] (EntryPtr e) { pick (e); };
     addAndMakeVisible (display);
+    gainView.onAdd = [this] { const auto& s = view.slot[(size_t) target].loaded ? view.slot[(size_t) target] : view.slot[(size_t) (1 - target)]; if (s.loaded) addStep (s.file); else say (u ("Erst ein Profil in ein Fach laden")); };
+    gainView.onFind = [this] { findSeries(); };
+    gainView.onSave = [this] { saveSeries(); };
+    gainView.onShow = [this] (const juce::String& o) { proc.loadProfile (target, juce::File (o)); };
+    addChildComponent (gainView);
     tidy.hidden = &kompass::hidden();
     tidy.getItems = [this]
     {
@@ -75,7 +94,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
         std::vector<kb::TidyItem> list;
         for (auto& e : all)
         {
-            if (! e->measured || ! e->file.existsAsFile()) continue;
+            if (! e->measured || ! e->file.existsAsFile() || gainrun::isSeriesFile (e->file)) continue;
             tidyList.push_back (e);
             kb::TidyItem t;
             t.file = e->file; t.name = e->name; t.info = e->kind() + (e->folder.isNotEmpty() ? u (" · ") + e->folder : juce::String());
@@ -104,7 +123,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     addAndMakeVisible (vuLeft);
     addAndMakeVisible (vuRight);
     setTarget (0);
-    setMode (kompass::Display::curve);
+    setMode ((bool) proc.apvts.state.getProperty ("gainAn", false) ? kompass::Display::gain : kompass::Display::curve);
     setSide ((bool) proc.apvts.state.getProperty ("eqVorAmp", false));
     updateLoopButton();
 
@@ -162,11 +181,14 @@ void KompassAudioProcessorEditor::setupButton (juce::TextButton& b, const juce::
 void KompassAudioProcessorEditor::setMode (kompass::Display::Mode m)
 {
     display.setMode (m);
-    for (int i = 0; i < 3; ++i) modeBtns[(size_t) i].setToggleState (i == (int) m, juce::dontSendNotification);
+    display.setVisible (m != kompass::Display::gain);
+    gainView.setVisible (m == kompass::Display::gain);
+    proc.setGainMode (m == kompass::Display::gain);
+    for (int i = 0; i < 4; ++i) modeBtns[(size_t) i].setToggleState (i == (int) m, juce::dontSendNotification);
     repaint();
 }
 
-void KompassAudioProcessorEditor::setTarget (int s) { target = s; repaint(); list.repaint(); }
+void KompassAudioProcessorEditor::setTarget (int s) { target = s; if (sortBox.getSelectedId() >= partnerBalanced) updateRows(); repaint(); list.repaint(); }
 
 //==============================================================================
 void KompassAudioProcessorEditor::chooseFolder()
@@ -207,13 +229,18 @@ void KompassAudioProcessorEditor::rowMenu (int row)
 {
     if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
     juce::PopupMenu m; m.setLookAndFeel (&lnf);
-    m.addItem (1, "In Fach A laden"); m.addItem (2, "In Fach B laden"); m.addSeparator();
+    const bool series = gainrun::isSeriesFile (rows[(size_t) row]->file);
+    if (series) m.addItem (4, u ("Gain-Reihe öffnen"));
+    else { m.addItem (1, "In Fach A laden"); m.addItem (2, "In Fach B laden"); m.addItem (5, "Als Gain-Stufe dazunehmen"); }
+    m.addSeparator();
     m.addItem (3, "Im Finder zeigen");
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<KompassAudioProcessorEditor> (this), e = rows[(size_t) row]] (int r)
     {
         if (safe == nullptr) return;
         if (r == 1 || r == 2) { if (safe->proc.loadProfile (r - 1, e->file)) kompass::rememberAmp (e->file); }
         if (r == 3) e->file.revealToUser();
+        if (r == 4) safe->openSeries (e->file);
+        if (r == 5) { safe->addStep (e->file); safe->setMode (kompass::Display::gain); }
     });
 }
 
@@ -234,6 +261,143 @@ void KompassAudioProcessorEditor::resetEdits()
         p->endChangeGesture();
     }
     display.repaint();
+}
+
+//==============================================================================
+void KompassAudioProcessorEditor::say (const juce::String& s) { status = s; statusTicks = 420; repaint (infoArea); }
+
+void KompassAudioProcessorEditor::openSeries (const juce::File& f)
+{
+    gainrun::Series s;
+    if (! gainrun::Series::load (f, s)) { say ("Nicht lesbar: " + f.getFileName()); return; }
+    proc.setSeries (std::move (s));
+    setMode (kompass::Display::gain);
+}
+
+void KompassAudioProcessorEditor::addStep (const juce::File& f)
+{
+    auto s = proc.getSeries();
+    if ((int) s.steps.size() >= gainrun::maxSteps) { say (u ("Mehr als sechs Stufen sind nicht vorgesehen")); return; }
+    for (auto& x : s.steps) if (x.origin == f.getFullPathName()) { say (u ("Dieses Profil ist schon dabei")); return; }
+    gainrun::Step st;
+    if (! kompass::readStep (f.getFullPathName(), st)) { say ("Nicht lesbar: " + f.getFileName()); return; }
+    if (s.name.isEmpty()) s.name = f.getFileNameWithoutExtension();
+    s.steps.push_back (std::move (st));
+    s.sort();
+    proc.setSeries (std::move (s));
+}
+
+// Derselbe Amp mit anderen Gain-Stellungen: gleicher Ordner, und der Name unterscheidet sich nur an einer Stelle.
+// Von mehreren solchen Stellen zählt die, bei der sich die Zerre am meisten und der Klang am wenigsten ändert.
+// Gibt es das nicht, zählen Profile, deren Name gleich anfängt und die ähnlich klingen.
+void KompassAudioProcessorEditor::findSeries()
+{
+    const auto& a = view.slot[(size_t) target].loaded ? view.slot[(size_t) target] : view.slot[(size_t) (1 - target)];
+    if (! a.loaded) { say (u ("Erst ein Profil aus der Reihe in ein Fach laden")); return; }
+    auto split = [] (const juce::String& n)
+    {
+        juce::StringArray t; juce::String part; int kind = -1;
+        for (auto c : n)
+        {
+            const int k = juce::CharacterFunctions::isDigit (c) ? 0 : juce::CharacterFunctions::isLetter (c) ? 1 : 2;
+            if (k != kind && part.isNotEmpty()) { t.add (part); part.clear(); }
+            kind = k; part << juce::String::charToString (c);
+        }
+        if (part.isNotEmpty()) t.add (part);
+        return t;
+    };
+    auto byGain = [] (const EntryPtr& x, const EntryPtr& y) { return x->m.gain < y->m.gain; };
+    std::vector<EntryPtr> same, best;
+    for (auto& e : all)
+        if (e->measured && ! gainrun::isSeriesFile (e->file) && e->file.getParentDirectory() == a.file.getParentDirectory() && (e->m.cab > 0.5f) == (a.m.cab > 0.5f)) same.push_back (e);
+    const auto own = split (a.file.getFileNameWithoutExtension());
+    float bestScore = 4.0f;
+    for (int k = 0; k < own.size(); ++k)
+    {
+        std::vector<EntryPtr> hit;
+        for (auto& e : same)
+        {
+            const auto t = split (e->name);
+            bool ok = t.size() == own.size();
+            for (int i = 0; ok && i < t.size(); ++i) ok = i == k || t[i].equalsIgnoreCase (own[i]);
+            if (ok) hit.push_back (e);
+        }
+        if (hit.size() < 2) continue;
+        std::sort (hit.begin(), hit.end(), byGain);
+        float change = 0;
+        for (size_t i = 1; i < hit.size(); ++i) change += irtools::distance (hit[i]->m.loud, hit[i - 1]->m.loud) / (float) (hit.size() - 1);
+        const float score = hit.back()->m.gain - hit.front()->m.gain - 1.5f * change;
+        if (score > bestScore) { bestScore = score; best = hit; }
+    }
+    if (best.empty())
+    {
+        for (auto& e : same)
+        {
+            const auto t = split (e->name);
+            int equal = 0, letters = 0;
+            while (equal < juce::jmin (t.size(), own.size()) && t[equal].equalsIgnoreCase (own[equal])) letters += t[equal++].length();
+            if (e->file == a.file || (letters >= 4 && irtools::distance (e->m.loud, a.m.loud) < 6.0f)) best.push_back (e);
+        }
+        std::sort (best.begin(), best.end(), byGain);
+    }
+    // praktisch gleiche Zerre nur einmal, dann höchstens sechs Stufen, gleichmäßig verteilt
+    std::vector<EntryPtr> pick;
+    for (auto& e : best) if (pick.empty() || e->m.gain - pick.back()->m.gain > 2.0f) pick.push_back (e); else if (e->file == a.file) pick.back() = e;
+    if (pick.size() < 2) { say (u ("Keine Reihe gefunden. Nimm die Stellungen mit STUFE DAZU von Hand auf")); return; }
+    if ((int) pick.size() > gainrun::maxSteps)
+    {
+        std::vector<EntryPtr> p;
+        for (int i = 0; i < gainrun::maxSteps; ++i) p.push_back (pick[(size_t) juce::roundToInt ((double) i * (double) (pick.size() - 1) / (gainrun::maxSteps - 1))]);
+        pick = p;
+    }
+    gainrun::Series s;
+    for (auto& e : pick) if (gainrun::Step st; kompass::readStep (e->file.getFullPathName(), st)) s.steps.push_back (std::move (st));
+    if (s.steps.size() < 2) { say ("Dateien nicht lesbar"); return; }
+    s.sort();
+    s.name = a.file.getFileNameWithoutExtension();
+    const int n = (int) s.steps.size();
+    proc.setSeries (std::move (s));
+    say (juce::String (n) + u (" Stellungen gefunden, von sauber nach heiß geordnet"));
+}
+
+void KompassAudioProcessorEditor::saveSeries()
+{
+    auto s = proc.getSeries();
+    if (s.steps.size() < 2) { say (u ("Eine Reihe braucht mindestens zwei Stufen")); return; }
+    const auto dir = proc.library.getRoot().isDirectory() ? proc.library.getRoot() : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    const auto name = s.name.endsWith (" Gain-Reihe") ? s.name : (s.name.isNotEmpty() ? s.name : s.steps[0].name) + " Gain-Reihe";
+    chooser = std::make_unique<juce::FileChooser> ("Gain-Reihe sichern", dir.getChildFile (juce::File::createLegalFileName (name + ".kbgain")), "*.kbgain");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe = juce::Component::SafePointer<KompassAudioProcessorEditor> (this), s] (const juce::FileChooser& fc) mutable
+                          {
+                              if (safe == nullptr || fc.getResult() == juce::File()) return;
+                              const auto f = fc.getResult().withFileExtension ("kbgain");
+                              s.name = f.getFileNameWithoutExtension();
+                              safe->say (s.save (f) ? "Gesichert: " + f.getFileName() + u (". In Duo oder Kanalzug laden") : "Sichern fehlgeschlagen: " + f.getFileName());
+                              if (f.isAChildOf (safe->proc.library.getRoot())) safe->proc.library.scan (safe->proc.library.getRoot());
+                          });
+}
+
+// Partnersuche: Welches Profil ergänzt das im anderen Fach am besten?
+void KompassAudioProcessorEditor::rankPartners()
+{
+    partners.clear();
+    const auto& other = view.slot[(size_t) (1 - target)];
+    if (sortBox.getSelectedId() < partnerBalanced || ! other.loaded) return;
+    const int goal = sortBox.getSelectedId() == partnerClearer ? partner::clearer : sortBox.getSelectedId() == partnerThicker ? partner::thicker : partner::balanced;
+    std::map<const kompass::Entry*, float> score;
+    std::vector<float> s;
+    for (auto& e : rows)
+        if (e->measured)
+        {
+            const auto r = partner::rate (other.m, e->m, goal, true);
+            score[e.get()] = r.score; s.push_back (r.score);
+        }
+    if (s.empty()) return;
+    std::sort (s.begin(), s.end());
+    for (auto& e : rows) if (e->measured) partners[e->file.getFullPathName()] = partner::rank (s, score[e.get()]);
+    std::stable_sort (rows.begin(), rows.end(), [&] (const EntryPtr& a, const EntryPtr& b)
+                      { return (a->measured ? score[a.get()] : 1.0e6f) < (b->measured ? score[b.get()] : 1.0e6f); });
 }
 
 //==============================================================================
@@ -264,6 +428,7 @@ void KompassAudioProcessorEditor::updateRows()
         case likeA:        if (view.slot[0].loaded) sortBy ([this] (const kompass::Entry& e) { return e.measured ? kompass::distance (e.m, view.slot[0].m) : 1.0e6f; }); break;
         default: break;
     }
+    rankPartners();
     list.updateContent();
     list.repaint();
     display.setEntries (rows);
@@ -271,7 +436,11 @@ void KompassAudioProcessorEditor::updateRows()
 }
 
 void KompassAudioProcessorEditor::pick (int row) { if (juce::isPositiveAndBelow (row, (int) rows.size())) pick (rows[(size_t) row]); }
-void KompassAudioProcessorEditor::pick (EntryPtr e) { if (proc.loadProfile (target, e->file)) kompass::rememberAmp (e->file); }
+void KompassAudioProcessorEditor::pick (EntryPtr e)
+{
+    if (gainrun::isSeriesFile (e->file)) { openSeries (e->file); return; }
+    if (proc.loadProfile (target, e->file)) kompass::rememberAmp (e->file);
+}
 
 void KompassAudioProcessorEditor::step (int delta)
 {
@@ -342,10 +511,12 @@ void KompassAudioProcessorEditor::paintListBoxItem (int row, juce::Graphics& g, 
     int x = tx;
     if (e.measured)
     {
-        g.setColour (kompass::gainColour (e.m.gain));
+        const auto p = partners.find (e.file.getFullPathName());
+        const auto kind = p != partners.end() ? u (partner::rankName (p->second)) + u (" · ") + e.kind() : e.kind();
+        g.setColour (p != partners.end() ? partner::rankColour (p->second) : kompass::gainColour (e.m.gain));
         g.fillEllipse ((float) tx, 25.0f, 8.0f, 8.0f);
-        g.drawText (e.kind(), tx + 13, 21, tw - 13, 16, juce::Justification::centredLeft, true);
-        x += 13 + juce::GlyphArrangement::getStringWidthInt (lnf.labelFontRegular (12.0f), e.kind()) + 6;
+        g.drawText (kind, tx + 13, 21, tw - 13, 16, juce::Justification::centredLeft, true);
+        x += 13 + juce::GlyphArrangement::getStringWidthInt (lnf.labelFontRegular (12.0f), kind) + 6;
         for (auto& t : { e.gear, e.folder }) if (t.isNotEmpty()) sub << (sub.isEmpty() ? "" : u (" · ")) << t;
         if (sub.isNotEmpty()) sub = u ("· ") + sub;
     }
@@ -403,6 +574,7 @@ void KompassAudioProcessorEditor::refresh()
         sideBtn.setButtonText (before ? "EQ VOR AMP" : "EQ HINTER AMP");
         display.setView (view);
         if (sortBox.getSelectedId() == likeA && oldA != view.slot[0].file && target == 1) updateRows();
+        if (sortBox.getSelectedId() >= partnerBalanced && partnerFile != view.slot[(size_t) (1 - target)].file) { partnerFile = view.slot[(size_t) (1 - target)].file; updateRows(); }
         list.repaint();
         repaint();
     }
@@ -413,7 +585,9 @@ void KompassAudioProcessorEditor::timerCallback()
     vuLeft.update (proc.vuL.load(), proc.meterL.exchange (0.0f), 1.0f / 60.0f);
     vuRight.update (proc.vuR.load(), proc.meterR.exchange (0.0f), 1.0f / 60.0f);
     refresh();
-    display.setInputLevel (juce::Decibels::gainToDecibels (proc.ampInput.exchange (0.0f), -100.0f), proc.gateOpen.load());
+    const float peak = juce::Decibels::gainToDecibels (proc.ampInput.exchange (0.0f), -100.0f);
+    display.setInputLevel (peak, proc.gateOpen.load());
+    gainView.setInputLevel (peak);
     if (loopBtn.getToggleState() != proc.isLooping()) updateLoopButton();
     if (statusTicks > 0 && --statusTicks == 0) { status = {}; repaint (infoArea); }
 }
@@ -434,6 +608,7 @@ void KompassAudioProcessorEditor::filesDropped (const juce::StringArray& files, 
     {
         const juce::File f (path);
         if (f.isDirectory()) { setFolder (f); return; }
+        if (gainrun::isSeriesFile (f)) { openSeries (f); return; }
         if (kompass::Library::isNamFile (f) && n++ < 2) { if (proc.loadProfile (s, f)) kompass::rememberAmp (f); s = 1 - s; }
     }
 }
@@ -480,14 +655,14 @@ void KompassAudioProcessorEditor::drawPlate (juce::Graphics& g, int s)
 {
     const auto r = plates[(size_t) s].toFloat();
     const auto& si = view.slot[(size_t) s];
-    const bool sel = s == target;
+    const bool sel = s == target, series = display.getMode() == kompass::Display::gain && proc.hasSeries();
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.fillRoundedRectangle (r.translated (1.0f, 2.0f), 4.0f);
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2c2520), 0, r.getY(), juce::Colour (0xff120f0c), 0, r.getBottom(), false));
     g.fillRoundedRectangle (r, 4.0f);
     g.setColour (sel ? gold : juce::Colours::black);
     g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, sel ? 2.4f : 1.0f);
-    VintageLookAndFeel::drawJewel (g, juce::Rectangle<float> (20, 20).withCentre ({ r.getX() + 20.0f, r.getCentreY() }), s == 0 ? lampRed : lampGreen, si.loaded);
+    VintageLookAndFeel::drawJewel (g, juce::Rectangle<float> (20, 20).withCentre ({ r.getX() + 20.0f, r.getCentreY() }), s == 0 ? lampRed : lampGreen, si.loaded && ! series);
 
     auto t = r.withTrimmedLeft (40.0f).withTrimmedRight (88.0f);
     g.setColour (logo.withAlpha (si.loaded ? 1.0f : 0.5f));
@@ -495,7 +670,7 @@ void KompassAudioProcessorEditor::drawPlate (juce::Graphics& g, int s)
     g.drawFittedText (juce::String (s == 0 ? "A   " : "B   ") + (si.loaded ? si.name : juce::String ("kein Profil")), t.removeFromTop (26.0f).withTrimmedTop (4.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
     g.setFont (lnf.labelFontRegular (12.5f));
     g.setColour (si.error.isNotEmpty() ? kompass::colourA : logo.withAlpha (0.6f));
-    g.drawText (si.error.isNotEmpty() ? si.error : (sel ? u ("Auswahl lädt hierher") + (si.loaded ? u ("  ·  ") + si.details : juce::String())
+    g.drawText (si.error.isNotEmpty() ? si.error : series ? u (sel ? "Auswahl lädt hierher  ·  zu hören ist die Gain-Reihe" : "Zu hören ist die Gain-Reihe") : (sel ? u ("Auswahl lädt hierher") + (si.loaded ? u ("  ·  ") + si.details : juce::String())
                                                           : (si.loaded ? si.details : u ("Zum Wählen anklicken"))), t.withTrimmedBottom (3.0f), juce::Justification::centredLeft);
 }
 
@@ -557,6 +732,7 @@ void KompassAudioProcessorEditor::paint (juce::Graphics& g)
         switch (display.getMode())
         {
             case kompass::Display::map:     info = u ("Punkt anklicken lädt · Kreis: ohne Box · Quadrat: mit Box"); break;
+            case kompass::Display::gain:    info = u ("Knopf ziehen · Doppelklick: genau auf die Stufe · Rechtsklick: entfernen"); break;
             case kompass::Display::drive:   info = u ("Spiel etwas: Der goldene Streifen zeigt, wo dein Anschlag liegt"); break;
             case kompass::Display::curve:
             default:                      info = view.alignment.isNotEmpty() ? view.alignment : u ("Punkte ziehen · durchgezogen: lautes Spiel · gepunktet: leises Spiel"); break;
@@ -616,13 +792,14 @@ void KompassAudioProcessorEditor::resized()
     }
     w.removeFromTop (8);
     auto bar = w.removeFromTop (32);
-    for (auto& b : modeBtns) { b.setBounds (bar.removeFromLeft (92)); bar.removeFromLeft (6); }
-    sideBtn.setBounds (bar.removeFromLeft (124)); bar.removeFromLeft (6);
+    for (auto& b : modeBtns) { b.setBounds (bar.removeFromLeft (76)); bar.removeFromLeft (5); }
+    sideBtn.setBounds (bar.removeFromLeft (120)); bar.removeFromLeft (6);
     infoArea = bar.withTrimmedLeft (8);
     w.removeFromTop (6);
 
     auto bottom = w.removeFromBottom (166);
     display.setBounds (w);
+    gainView.setBounds (w);
     tidy.setBounds (faceplate.reduced (8));
     auto right = bottom.removeFromRight (190).withTrimmedTop (8);
     for (auto* b : { &editSwitch, &normSwitch, &phaseSwitch }) b->setBounds (right.removeFromTop (36).withTrimmedLeft (62));

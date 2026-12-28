@@ -10,11 +10,12 @@ mischt zwei davon. Audio Unit für Logic Pro (außerdem VST3 und Standalone), ge
 
 | Bereich | Was passiert |
 |---|---|
-| **Bibliothek** | Ordner wählen (Unterordner inklusive) oder hineinziehen. Suchen, Favoriten, sortieren, auch nach **ähnlich wie A**. Klick lädt in das gewählte Fach, mit *Vorige/Nächste* durchhören |
+| **Bibliothek** | Ordner wählen (Unterordner inklusive) oder hineinziehen. Suchen, Favoriten, sortieren, auch nach **ähnlich wie A** oder **Partner**: Dann stehen oben die Profile, die das andere Fach beim Mischen am besten ergänzen (ausgewogen, mehr Klarheit, mehr Druck). Klick lädt in das gewählte Fach, mit *Vorige/Nächste* durchhören |
 | **Fach A / B** | Das goldene Fach ist gewählt, Anklicken wechselt. Beide werden automatisch zeitlich und in der Polarität ausgerichtet |
 | **Kurve** | Klang von A (rot), B (grün) und dem Ergebnis (hell). Durchgezogen: lautes Spiel, gepunktet: leises Spiel |
 | **Zerre** | Wie stark jedes Profil bei welchem Anschlag zerrt und wie laut es dabei wird. Der goldene Streifen zeigt, wo dein eigener Anschlag liegt |
 | **Karte** | Jedes Profil als Punkt: links dunkel, rechts hell, unten Clean, oben High-Gain. Kreis: ohne Box, Quadrat: mit Box. Anklicken lädt |
+| **Gain** | Aus mehreren Profilen desselben Amps wird ein echter Gain-Regler. *Reihe finden* sucht die passenden Aufnahmen im selben Ordner, *Stufe dazu* nimmt das Profil aus dem Fach auf (2 bis 6 Stufen). *Reihe sichern* schreibt eine `.kbgain`-Datei für Klangbild Duo und den Kanalzug |
 | **EQ vor / hinter Amp** | Je vier Punkte sowie Low und High Cut. Vor dem Amp formt der EQ die Zerre, dahinter den Klang |
 | **Hörprobe** | Spielt deine letzten Takte in Schleife (bis dahin eine Testgitarre), damit du beim Vergleichen die Hände frei hast |
 | **Aufräumen** | Findet Profile, die doppelt sind oder praktisch gleich klingen, und zeigt sie in Gruppen. Einer je Gruppe bleibt, die übrigen blendest du aus: Sie verschwinden aus allen Klangbild-Listen, **die Dateien bleiben liegen** und alte Projekte klingen wie bisher. *Ausgeblendete* holt sie zurück. Rechtsklick legt eine einzelne Datei nach Rückfrage in den Papierkorb |
@@ -22,6 +23,11 @@ mischt zwei davon. Audio Unit für Logic Pro (außerdem VST3 und Standalone), ge
 
 - **Gleich laut** heißt hier: gleich laut bei deinem Anschlag. Beim Laden zählt, wie laut du zuletzt gespielt hast.
 - Beim Wechsel läuft das alte Profil weiter, bis das neue eingespielt ist: keine Lücke, kein Knacken.
+![Gain-Reihe](docs/gain.png)
+
+- Zwischen zwei Gain-Stufen wird nicht bloß übergeblendet: Das sanftere Profil bekommt zunehmend mehr Eingangspegel, das schärfere
+  weniger, sodass beide unterwegs gleich stark zerren. „Großer Sprung“ heißt: Die zwei Aufnahmen klingen recht verschieden.
+- Eine `.kbgain`-Datei enthält die Profile selbst. Gib sie nur weiter, wenn du das mit den Profilen auch darfst.
 - Gemessen wird im Hintergrund, etwa eine Sekunde je Profil und nur einmal. Die Ergebnisse bleiben auf dem Mac gespeichert.
 - „Mit Box“ und die Zerrstufen (Clean, Angezerrt, Crunch, Lead, High-Gain) sind aus der Messung geschätzt.
 - Das Projekt merkt sich die Pfade der Profile, nicht die Dateien selbst. Profile sind nicht enthalten.

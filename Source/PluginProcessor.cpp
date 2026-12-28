@@ -51,6 +51,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout KompassAudioProcessor::creat
          Attr().withStringFromValueFunction ([] (float v, int) { return "A " + juce::String (juce::roundToInt (100.0f - v)) + " / B " + juce::String (juce::roundToInt (v)); })
                .withValueFromStringFunction ([] (const juce::String& s) { return s.fromLastOccurrenceOf ("B", false, true).getFloatValue(); }));
     add ("out", "Ausgang", { -24.0f, 12.0f, 0.01f }, 0.0f, dbAttr());
+    add ("gain", "Gain-Reihe", { 0.0f, 100.0f, 0.01f }, 50.0f, text ([] (float v) { return juce::String (juce::roundToInt (v)) + " %"; }));
     addBool ("edit", "EQ", true);
     addBool ("normalize", "Lautheit angleichen", true);
     addBool ("phase_b", "Phase B umkehren", false);
@@ -77,6 +78,7 @@ KompassAudioProcessor::KompassAudioProcessor()
       apvts (*this, nullptr, "KlangbildKompass", createLayout())
 {
     pIn = apvts.getRawParameterValue ("in"); pOut = apvts.getRawParameterValue ("out"); pGate = apvts.getRawParameterValue ("gate");
+    pGain = apvts.getRawParameterValue ("gain");
     pBlend = apvts.getRawParameterValue ("blend"); pPhase = apvts.getRawParameterValue ("phase_b");
     pNorm = apvts.getRawParameterValue ("normalize"); pEdit = apvts.getRawParameterValue ("edit");
     for (int side = 0; side < 2; ++side)
@@ -165,6 +167,39 @@ void KompassAudioProcessor::clearProfile (int s)
     updateView (true);
 }
 
+void KompassAudioProcessor::setSeries (gainrun::Series s)
+{
+    const juce::ScopedLock sl (viewLock);
+    auto& c = channels[2];
+    std::unique_ptr<NamSlot> nam;
+    juce::String error;
+    if (! s.isEmpty()) nam = gainrun::GainSlot::create (s, {}, sr, maxBlock, error);
+    if (nam != nullptr)
+    {
+        playLevel = juce::jlimit (-45.0f, -12.0f, recorder.level (playLevel - pIn->load()) + pIn->load());
+        auto v = std::make_unique<Voice>();
+        v->norm = juce::Decibels::decibelsToGain (juce::jlimit (-30.0f, 30.0f, targetLufs - kompass::loudnessAt (s.steps[(size_t) s.middle()].m, playLevel)));
+        v->gain = pNorm->load() > 0.5f ? v->norm : 1.0f;
+        v->hold.assign (4096, 0.0);
+        v->nam = std::move (nam);
+        c.queued = std::move (v); c.wanted = true; c.clearTicks = 0;
+    }
+    else { s = {}; c.queued = nullptr; c.wanted = false; c.clearTicks = 6; }
+    juce::StringArray from;                          // gemerkt wird nur, woher die Stufen kommen
+    for (auto& st : s.steps) from.add (st.origin);
+    apvts.state.setProperty ("gainreihe", from.joinIntoString ("\n"), nullptr);
+    apvts.state.setProperty ("gainreiheName", s.name, nullptr);
+    series = std::move (s);
+    pump();
+    seriesVersion++;
+}
+
+void KompassAudioProcessor::setGainMode (bool on)
+{
+    gainMode = on;
+    apvts.state.setProperty ("gainAn", on, nullptr);
+}
+
 void KompassAudioProcessor::pump()
 {
     const juce::ScopedLock sl (viewLock);
@@ -177,7 +212,7 @@ void KompassAudioProcessor::pump()
             if (c.swapped.exchange (false)) { old = std::move (c.cur); c.cur = std::move (c.next); c.fade = 0; }
             if (drop) { old = std::move (c.cur); old2 = std::move (c.next); }
             // immer nur ein Fach zugleich einspielen, das hält die Rechenlast klein
-            if (c.queued != nullptr && channels[0].next == nullptr && channels[1].next == nullptr)
+            if (c.queued != nullptr && channels[0].next == nullptr && channels[1].next == nullptr && channels[2].next == nullptr)
             {
                 c.next = std::move (c.queued);
                 c.warm = (int) (warmSeconds * sr); c.fade = 0;
@@ -324,12 +359,14 @@ void KompassAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     inD.assign ((size_t) maxBlock, 0.0);
     updateLatency();
 
-    const bool a = channels[0].cur != nullptr && channels[0].wanted, b = channels[1].cur != nullptr && channels[1].wanted;
+    const bool g = gainMode && channels[2].cur != nullptr && channels[2].wanted;
+    const bool a = ! g && channels[0].cur != nullptr && channels[0].wanted, b = ! g && channels[1].cur != nullptr && channels[1].wanted;
     const float bl = pBlend->load() * 0.01f * juce::MathConstants<float>::halfPi;
     auto init = [this] (juce::SmoothedValue<float>& s, float v) { s.reset (sr, 0.02); s.setCurrentAndTargetValue (v); };
     init (channels[0].weight, a ? (b ? std::cos (bl) : 1.0f) : 0.0f);
     init (channels[1].weight, b ? (a ? std::sin (bl) : 1.0f) * (pPhase->load() > 0.5f ? -1.0f : 1.0f) : 0.0f);
-    init (smDry, a || b ? 0.0f : 1.0f);
+    init (channels[2].weight, g ? 1.0f : 0.0f);
+    init (smDry, a || b || g ? 0.0f : 1.0f);
     init (smIn, juce::Decibels::decibelsToGain (pIn->load()));
     init (smOut, juce::Decibels::decibelsToGain (pOut->load()));
     init (smLoop, looping.load() ? 1.0f : 0.0f);
@@ -413,6 +450,7 @@ void KompassAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     smOut.setTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     smLoop.setTargetValue (loopOn ? 1.0f : 0.0f);
     const bool normalise = pNorm->load() > 0.5f;
+    const float gain = pGain->load() * 0.01f;
     const float gateDb = pGate->load(), gateThr = juce::Decibels::decibelsToGain (gateDb);
     const bool gateOn = gateDb > gateOff + 0.05f;
     const float gateRel = std::exp (-1.0f / (0.05f * (float) sr)), gainAtt = 1.0f - std::exp (-1.0f / (0.001f * (float) sr)), gainRel = 1.0f - std::exp (-1.0f / (0.08f * (float) sr));
@@ -443,19 +481,21 @@ void KompassAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         }
 
         // 2. Welche Fächer sind zu hören? Ein neues Profil zählt, sobald es sich eingespielt hat
-        std::array<bool, 2> here {};
-        for (size_t s = 0; s < 2; ++s)
+        std::array<bool, 3> here {};
+        for (size_t s = 0; s < 3; ++s)
         {
             auto& c = channels[s];
             here[s] = vl.isLocked() && c.wanted.load() && (c.cur != nullptr || (c.next != nullptr && c.warm <= 0));
         }
+        if (! gainMode.load()) here[2] = false;
+        if (here[2]) here[0] = here[1] = false;                      // die Gain-Reihe spielt statt A und B
         if (vl.isLocked())
         {
             const float bl = pBlend->load() * 0.01f * juce::MathConstants<float>::halfPi;
             const float wA = here[0] ? (here[1] ? std::cos (bl) : 1.0f) : 0.0f, wB = here[1] ? (here[0] ? std::sin (bl) : 1.0f) : 0.0f;
-            const std::array<float, 2> want { wA < 1.0e-4f ? 0.0f : wA, wB < 1.0e-4f ? 0.0f : wB };
+            const std::array<float, 3> want { wA < 1.0e-4f ? 0.0f : wA, wB < 1.0e-4f ? 0.0f : wB, here[2] ? 1.0f : 0.0f };
             bool wait = false;
-            for (size_t s = 0; s < 2; ++s)
+            for (size_t s = 0; s < 3; ++s)
             {
                 // Ein Profil, das der Mischregler ganz ausblendet, schläft nach 2 s; zum Aufwachen spielt es sich erst still ein
                 auto& c = channels[s];
@@ -471,14 +511,16 @@ void KompassAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             {
                 channels[0].weight.setTargetValue (want[0]);
                 channels[1].weight.setTargetValue (want[1] * (pPhase->load() > 0.5f ? -1.0f : 1.0f));
-                smDry.setTargetValue (here[0] || here[1] ? 0.0f : 1.0f);
+                channels[2].weight.setTargetValue (want[2]);
+                smDry.setTargetValue (here[0] || here[1] || here[2] ? 0.0f : 1.0f);
             }
         }
 
         // 3. Profile rechnen, beim Wechsel überblenden, A und B ausrichten
-        for (size_t s = 0; s < 2; ++s)
+        for (size_t s = 0; s < 3; ++s)
         {
             auto& c = channels[s];
+            if (s == 2 && vl.isLocked()) for (auto* v : { c.cur.get(), c.next.get() }) if (v != nullptr) v->nam->setGain (gain);
             std::fill (c.out.begin(), c.out.begin() + n, 0.0);
             if (! vl.isLocked() || c.asleep) continue;
             if (c.cur != nullptr && c.fade < 1.0f) runVoice (*c.cur, inD.data(), c.out.data(), n, normalise);
@@ -523,6 +565,7 @@ void KompassAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         {
             const double x = inD[(size_t) i];
             double y = channels[0].out[(size_t) i] * channels[0].weight.getNextValue() + channels[1].out[(size_t) i] * channels[1].weight.getNextValue()
+                     + channels[2].out[(size_t) i] * channels[2].weight.getNextValue()
                      + x * smDry.getNextValue();
             if (gateOn)
             {
@@ -560,6 +603,16 @@ void KompassAudioProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     const auto tree = juce::ValueTree::fromXml (*xml);
     apvts.replaceState (tree);
+    {
+        gainrun::Series g;
+        const auto from = tree.getProperty ("gainreihe").toString();
+        for (auto& o : juce::StringArray::fromLines (from)) if (gainrun::Step st; o.isNotEmpty() && kompass::readStep (o, st)) g.steps.push_back (std::move (st));
+        g.name = tree.getProperty ("gainreiheName").toString();
+        const bool on = tree.getProperty ("gainAn", false);
+        setSeries (std::move (g));
+        apvts.state.setProperty ("gainreihe", from, nullptr);        // auch dann behalten, wenn eine Datei gerade fehlt
+        setGainMode (on);
+    }
     for (int s = 0; s < 2; ++s)
     {
         const auto path = tree.getProperty (pathIds[s]).toString();

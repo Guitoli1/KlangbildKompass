@@ -4,6 +4,8 @@
 #include "PluginProcessor.h"
 #include "VintageUI.h"
 #include "Tidy.h"
+#include "GainView.h"
+#include "AmpPartner.h"
 
 namespace kompass
 {
@@ -14,7 +16,7 @@ const juce::Colour colourA { 0xffff7a5c }, colourB { 0xff9ddc62 }, colourMix { 0
 class Display : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    enum Mode { curve = 0, drive, map };
+    enum Mode { curve = 0, drive, map, gain };
 
     Display (KompassAudioProcessor& p, VintageLookAndFeel& l) : proc (p), lnf (l) {}
 
@@ -122,6 +124,12 @@ private:
     void updateLoopButton();
     void rowMenu (int row);
     void setSide (bool before);
+    void say (const juce::String&);
+    void openSeries (const juce::File&);
+    void addStep (const juce::File&);
+    void findSeries();
+    void saveSeries();
+    void rankPartners();
     void resetEdits();
     void renderTextures();
     void drawEngraved (juce::Graphics&, const juce::String&, juce::Rectangle<float>, juce::Font, juce::Justification);
@@ -139,13 +147,16 @@ private:
 
     juce::TextButton folderBtn, favBtn, prevBtn, nextBtn, loopBtn, resetBtn, sideBtn;
     juce::TextButton tidyBtn;
-    std::array<juce::TextButton, 3> modeBtns;
+    std::array<juce::TextButton, 4> modeBtns;
     std::array<juce::TextButton, 2> clearBtns;
     juce::TextEditor search;
     juce::ComboBox sortBox;
     juce::ListBox list { {}, this };
     kompass::Display display;
+    kompass::GainView gainView { proc, lnf };
     kb::Tidy tidy { lnf };
+    std::map<juce::String, int> partners;                            // Rang je Profil, nur bei der Partnersuche
+    juce::File partnerFile;                                          // für dieses Profil wurde zuletzt gesucht
     std::vector<kompass::EntryPtr> tidyList;
     int hiddenCount = 0;
     std::vector<std::unique_ptr<Knob>> knobs;

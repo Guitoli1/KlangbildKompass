@@ -50,6 +50,13 @@ public:
     View getView() const { const juce::ScopedLock sl (viewLock); return view; }
     std::atomic<int> viewVersion { 0 };
 
+    // Gain-Reihe: mehrere Profile desselben Amps auf einem Regler. Im Gain-Modus ist sie statt Fach A und B zu hören
+    void setSeries (gainrun::Series);                // leer = keine
+    gainrun::Series getSeries() const { const juce::ScopedLock sl (viewLock); return series; }
+    bool hasSeries() const { const juce::ScopedLock sl (viewLock); return ! series.isEmpty(); }
+    void setGainMode (bool);
+    std::atomic<int> seriesVersion { 0 };
+
     // Hörprobe: die zuletzt gespielten Takte in Schleife
     void setLoop (bool on);
     bool isLooping() const { return looping.load(); }
@@ -102,7 +109,9 @@ private:
         juce::SmoothedValue<float> weight;
         std::vector<double> out, tmp;
     };
-    std::array<Channel, 2> channels;
+    std::array<Channel, 3> channels;                 // Fach A, Fach B, Gain-Reihe
+    std::atomic<bool> gainMode { false };
+    gainrun::Series series;
     juce::SpinLock voiceLock;
     juce::SmoothedValue<float> smDry, smIn, smOut;
     void runVoice (Voice&, double* in, double* out, int n, bool normalise);
@@ -140,6 +149,7 @@ private:
     std::vector<float> lastSnapshot;
     std::vector<double> inD;
     std::atomic<float>* pIn = nullptr; std::atomic<float>* pOut = nullptr; std::atomic<float>* pGate = nullptr;
+    std::atomic<float>* pGain = nullptr;
     std::atomic<float>* pBlend = nullptr; std::atomic<float>* pPhase = nullptr; std::atomic<float>* pNorm = nullptr; std::atomic<float>* pEdit = nullptr;
     float vuStateL = 0, vuCoef = 0.001f;
     double sr = 48000.0;
