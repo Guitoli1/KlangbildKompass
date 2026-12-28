@@ -1,0 +1,59 @@
+name: macOS Build (AU + VST3)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Konfigurieren (Universal: Apple Silicon + Intel)"
+        run: >
+          cmake -B build -G Xcode
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Kompilieren
+        run: cmake --build build --config Release --parallel 4
+
+      # Sicherheitsnetz: Die NAM-Modelltypen müssen im fertigen Plugin enthalten sein
+      - name: NAM-Code im Plugin prüfen
+        run: |
+          BIN="build/KlangbildKompass_artefacts/Release/AU/Klangbild Kompass.component/Contents/MacOS/Klangbild Kompass"
+          COUNT=$(nm -C "$BIN" | grep -c "nam::wavenet" || true)
+          echo "WaveNet-Symbole: $COUNT"
+          test "$COUNT" -gt 0
+
+      - name: Ad-hoc signieren
+        run: |
+          cd build/KlangbildKompass_artefacts/Release
+          codesign --force --deep --sign - "AU/Klangbild Kompass.component"
+          codesign --force --deep --sign - "VST3/Klangbild Kompass.vst3"
+          codesign --force --deep --sign - "Standalone/Klangbild Kompass.app"
+
+      - name: Paket schnüren
+        run: |
+          mkdir -p dist
+          cd build/KlangbildKompass_artefacts/Release
+          ditto -c -k --sequesterRsrc --keepParent "AU/Klangbild Kompass.component"  "$GITHUB_WORKSPACE/dist/Klangbild-Kompass-AU.zip"
+          ditto -c -k --sequesterRsrc --keepParent "VST3/Klangbild Kompass.vst3"      "$GITHUB_WORKSPACE/dist/Klangbild-Kompass-VST3.zip"
+          ditto -c -k --sequesterRsrc --keepParent "Standalone/Klangbild Kompass.app" "$GITHUB_WORKSPACE/dist/Klangbild-Kompass-Standalone.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klangbild-Kompass-macOS
+          path: dist/
+
+      # Apples offizieller AU-Test (derselbe, den Logic Pro beim Scannen macht)
+      - name: AU-Validierung (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/KlangbildKompass_artefacts/Release/AU/Klangbild Kompass.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -v aufx Kbkp Klbd

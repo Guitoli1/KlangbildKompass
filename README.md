@@ -1,0 +1,51 @@
+# Klangbild Kompass
+
+Die eigene **Sammlung von Amp-Profilen (NAM) sehen, durchhören und formen**. Klangbild Kompass liest einen ganzen
+Ordner mit `.nam`-Dateien ein, misst jedes Profil durch, zeigt es als Kurve und als Punkt auf einer Klangkarte und
+mischt zwei davon. Audio Unit für Logic Pro (außerdem VST3 und Standalone), gebaut mit [JUCE](https://juce.com).
+
+![Klangbild Kompass](docs/screenshot.png)
+
+## Funktionen
+
+| Bereich | Was passiert |
+|---|---|
+| **Bibliothek** | Ordner wählen (Unterordner inklusive) oder hineinziehen. Suchen, Favoriten, sortieren, auch nach **ähnlich wie A**. Klick lädt in das gewählte Fach, mit *Vorige/Nächste* durchhören |
+| **Fach A / B** | Das goldene Fach ist gewählt, Anklicken wechselt. Beide werden automatisch zeitlich und in der Polarität ausgerichtet |
+| **Kurve** | Klang von A (rot), B (grün) und dem Ergebnis (hell). Durchgezogen: lautes Spiel, gepunktet: leises Spiel |
+| **Zerre** | Wie stark jedes Profil bei welchem Anschlag zerrt und wie laut es dabei wird. Der goldene Streifen zeigt, wo dein eigener Anschlag liegt |
+| **Karte** | Jedes Profil als Punkt: links dunkel, rechts hell, unten Clean, oben High-Gain. Kreis: ohne Box, Quadrat: mit Box. Anklicken lädt |
+| **EQ vor / hinter Amp** | Je vier Punkte sowie Low und High Cut. Vor dem Amp formt der EQ die Zerre, dahinter den Klang |
+| **Hörprobe** | Spielt deine letzten Takte in Schleife (bis dahin eine Testgitarre), damit du beim Vergleichen die Hände frei hast |
+| **Schalter** | EQ an/aus, Pegel *Gleich/Original*, Phase B |
+
+- **Gleich laut** heißt hier: gleich laut bei deinem Anschlag. Beim Laden zählt, wie laut du zuletzt gespielt hast.
+- Beim Wechsel läuft das alte Profil weiter, bis das neue eingespielt ist: keine Lücke, kein Knacken.
+- Gemessen wird im Hintergrund, etwa eine Sekunde je Profil und nur einmal. Die Ergebnisse bleiben auf dem Mac gespeichert.
+- „Mit Box“ und die Zerrstufen (Clean, Angezerrt, Crunch, Lead, High-Gain) sind aus der Messung geschätzt.
+- Das Projekt merkt sich die Pfade der Profile, nicht die Dateien selbst. Profile sind nicht enthalten.
+
+### Signalweg in Logic
+Gitarrenspur → Klangbild Kalibrator → **Klangbild Kompass** → Klangbild Atlas oder Box → Klangbild Raum
+
+Kompass ersetzt NAM oder Klangbild Duo. Bei Profilen *mit Box* entfällt Atlas beziehungsweise Box.
+
+## Installation in Logic Pro
+
+Am einfachsten über den [Klangbild Installer](https://github.com/Guitoli1/KlangbildInstaller). Einzeln:
+
+Tab **Actions** → letzter grüner Lauf → **Artifacts** → `Klangbild-Kompass-macOS`, dann:
+
+1. `Klangbild-Kompass-AU.zip` entpacken → `Klangbild Kompass.component`
+2. Finder → ⇧⌘G → `~/Library/Audio/Plug-Ins/Components` → Datei hineinkopieren
+3. Einmal im Terminal:
+   ```
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Klangbild Kompass.component"
+   ```
+4. Logic starten: **Audio Units → Klangbild → KB Kompass**
+
+## Lizenzen
+
+*NeuralAmpModelerCore* und *AudioDSPTools* von Steven Atkinson (MIT), *Eigen* (MPL 2.0), *nlohmann/json* (MIT, Lizenz im Dateikopf) – Lizenztexte in `ThirdParty/`.
+Schriften *Oswald* (OFL 1.1) und *Yellowtail* (Apache 2.0) – Lizenztexte in `Resources/`.
+JUCE: AGPLv3 bzw. kommerziell – für den privaten Gebrauch unproblematisch.
