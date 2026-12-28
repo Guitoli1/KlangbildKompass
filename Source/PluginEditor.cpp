@@ -16,6 +16,9 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
 
     setupButton (folderBtn, "Ordner", [this] { chooseFolder(); });
     folderBtn.setTooltip (u ("Ordner mit deinen NAM-Profilen wählen, Unterordner werden mitgelesen"));
+    setupButton (tidyBtn, "", [this] { tidy.open(); });
+    tidyBtn.setButtonText (u ("AUFRÄUMEN"));
+    tidyBtn.setTooltip (u ("Doppelte und fast gleiche Profile finden und ausblenden"));
     setupButton (favBtn, "Favoriten", [this] { favBtn.setToggleState (! favBtn.getToggleState(), juce::dontSendNotification); updateRows(); });
     setupButton (prevBtn, "Vorige", [this] { step (-1); });
     setupButton (nextBtn, "", [this] { step (1); });
@@ -65,6 +68,27 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
 
     display.onPick = [this] (EntryPtr e) { pick (e); };
     addAndMakeVisible (display);
+    tidy.hidden = &kompass::hidden();
+    tidy.getItems = [this]
+    {
+        tidyList.clear();
+        std::vector<kb::TidyItem> list;
+        for (auto& e : all)
+        {
+            if (! e->measured || ! e->file.existsAsFile()) continue;
+            tidyList.push_back (e);
+            kb::TidyItem t;
+            t.file = e->file; t.name = e->name; t.info = e->kind() + (e->folder.isNotEmpty() ? u (" · ") + e->folder : juce::String());
+            t.curve = e->m.loud; t.bright = e->m.bright; t.colour = kompass::gainColour (e->m.gain); t.favourite = kompass::Library::isFavourite (e->file);
+            list.push_back (std::move (t));
+        }
+        return list;
+    };
+    tidy.getDistance = [this] { return [l = tidyList] (int a, int b) { return kompass::distance (l[(size_t) a]->m, l[(size_t) b]->m); }; };
+    tidy.onAudition = [this] (const juce::File& f) { proc.loadProfile (target, f); };
+    tidy.onChanged = [this] { updateRows(); };
+    addChildComponent (tidy);
+    kompass::hidden().reload();
 
     addKnob ("in", "EINGANG");
     addKnob ("gate", "NOISE GATE");
@@ -215,10 +239,12 @@ void KompassAudioProcessorEditor::resetEdits()
 //==============================================================================
 void KompassAudioProcessorEditor::updateRows()
 {
+    hiddenCount = 0;
     const auto words = juce::StringArray::fromTokens (search.getText().trim(), true);
     rows.clear();
     for (auto& e : all)
     {
+        if (kompass::hidden().has (e->file)) { ++hiddenCount; continue; }
         if (favBtn.getToggleState() && ! kompass::Library::isFavourite (e->file)) continue;
         const auto hay = e->folder + " " + e->name + " " + e->gear + " " + (e->measured ? e->kind() : juce::String());
         bool ok = true;
@@ -515,7 +541,9 @@ void KompassAudioProcessorEditor::paint (juce::Graphics& g)
     else if (proc.library.isScanning())         count = "Messe " + juce::String (proc.library.done.load()) + " von " + juce::String (proc.library.total.load()) + u (" …");
     else
     {
-        count = juce::String ((int) rows.size()) + (rows.size() != all.size() ? " von " + juce::String ((int) all.size()) : juce::String()) + " Profile";
+        const int n = (int) all.size() - hiddenCount;
+        count = juce::String ((int) rows.size()) + ((int) rows.size() != n ? " von " + juce::String (n) : juce::String()) + " Profile";
+        if (hiddenCount > 0) count << u (" · ") << hiddenCount << " ausgeblendet";
         if (proc.library.broken > 0) count << u (" · ") << proc.library.broken.load() << " nicht lesbar";
     }
     g.setColour (ink);
@@ -562,7 +590,9 @@ void KompassAudioProcessorEditor::resized()
 
     auto l = libArea;
     auto head = l.removeFromTop (34);
-    folderBtn.setBounds (head.removeFromRight (92));
+    folderBtn.setBounds (head.removeFromRight (84));
+    head.removeFromRight (6);
+    tidyBtn.setBounds (head.removeFromRight (100));
     l.removeFromTop (8);
     search.setBounds (l.removeFromTop (32));
     l.removeFromTop (6);
@@ -593,6 +623,7 @@ void KompassAudioProcessorEditor::resized()
 
     auto bottom = w.removeFromBottom (166);
     display.setBounds (w);
+    tidy.setBounds (faceplate.reduced (8));
     auto right = bottom.removeFromRight (190).withTrimmedTop (8);
     for (auto* b : { &editSwitch, &normSwitch, &phaseSwitch }) b->setBounds (right.removeFromTop (36).withTrimmedLeft (62));
     right.removeFromTop (8);

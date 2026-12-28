@@ -17,6 +17,7 @@ mischt zwei davon. Audio Unit für Logic Pro (außerdem VST3 und Standalone), ge
 | **Karte** | Jedes Profil als Punkt: links dunkel, rechts hell, unten Clean, oben High-Gain. Kreis: ohne Box, Quadrat: mit Box. Anklicken lädt |
 | **EQ vor / hinter Amp** | Je vier Punkte sowie Low und High Cut. Vor dem Amp formt der EQ die Zerre, dahinter den Klang |
 | **Hörprobe** | Spielt deine letzten Takte in Schleife (bis dahin eine Testgitarre), damit du beim Vergleichen die Hände frei hast |
+| **Aufräumen** | Findet Profile, die doppelt sind oder praktisch gleich klingen, und zeigt sie in Gruppen. Einer je Gruppe bleibt, die übrigen blendest du aus: Sie verschwinden aus allen Klangbild-Listen, **die Dateien bleiben liegen** und alte Projekte klingen wie bisher. *Ausgeblendete* holt sie zurück. Rechtsklick legt eine einzelne Datei nach Rückfrage in den Papierkorb |
 | **Schalter** | EQ an/aus, Pegel *Gleich/Original*, Phase B |
 
 - **Gleich laut** heißt hier: gleich laut bei deinem Anschlag. Beim Laden zählt, wie laut du zuletzt gespielt hast.

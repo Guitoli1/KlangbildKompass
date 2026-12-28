@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "VintageUI.h"
+#include "Tidy.h"
 
 namespace kompass
 {
@@ -137,12 +138,16 @@ private:
     int statusTicks = 0;
 
     juce::TextButton folderBtn, favBtn, prevBtn, nextBtn, loopBtn, resetBtn, sideBtn;
+    juce::TextButton tidyBtn;
     std::array<juce::TextButton, 3> modeBtns;
     std::array<juce::TextButton, 2> clearBtns;
     juce::TextEditor search;
     juce::ComboBox sortBox;
     juce::ListBox list { {}, this };
     kompass::Display display;
+    kb::Tidy tidy { lnf };
+    std::vector<kompass::EntryPtr> tidyList;
+    int hiddenCount = 0;
     std::vector<std::unique_ptr<Knob>> knobs;
     juce::ToggleButton editSwitch, normSwitch, phaseSwitch;
     std::vector<std::unique_ptr<ButtonAttachment>> attachments;
