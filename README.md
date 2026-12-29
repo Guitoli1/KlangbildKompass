@@ -10,7 +10,8 @@ mischt zwei davon. Audio Unit für Logic Pro (außerdem VST3 und Standalone), ge
 
 | Bereich | Was passiert |
 |---|---|
-| **Bibliothek** | Ordner wählen (Unterordner inklusive) oder hineinziehen. Suchen, Favoriten, sortieren, auch nach **ähnlich wie A** oder **Partner**: Dann stehen oben die Profile, die das andere Fach beim Mischen am besten ergänzen (ausgewogen, mehr Klarheit, mehr Druck). Klick lädt in das gewählte Fach, mit *Vorige/Nächste* durchhören |
+| **Bibliothek** | Ordner wählen (Unterordner inklusive) oder hineinziehen. Suchen, sortieren, auch nach **ähnlich wie A** oder **Partner**: Dann stehen oben die Profile, die das andere Fach beim Mischen am besten ergänzen (ausgewogen, mehr Klarheit, mehr Druck). Klick lädt in das gewählte Fach, mit *Vorige/Nächste* durchhören |
+| **Sterne und Notizen** | Klick auf den Stern links in der Zeile: ein bis fünf Sterne und eine kurze Notiz, zum Beispiel „gut für den Refrain“. *Sterne* filtert (ab drei, nur fünf, mit Notiz), *Beste zuerst* sortiert, die Suche findet auch Notizen. Sie stehen genauso in Duo, Lupe und im Kanalzug. Die Dateien selbst bleiben unverändert, auch wenn du Ordner umbenennst, bleibt die Wertung erhalten. Frühere Favoriten haben fünf Sterne |
 | **Fach A / B** | Das goldene Fach ist gewählt, Anklicken wechselt. Beide werden automatisch zeitlich und in der Polarität ausgerichtet |
 | **Kurve** | Klang von A (rot), B (grün) und dem Ergebnis (hell). Durchgezogen: lautes Spiel, gepunktet: leises Spiel |
 | **Zerre** | Wie stark jedes Profil bei welchem Anschlag zerrt und wie laut es dabei wird. Der goldene Streifen zeigt, wo dein eigener Anschlag liegt |
@@ -24,6 +25,8 @@ mischt zwei davon. Audio Unit für Logic Pro (außerdem VST3 und Standalone), ge
 - **Gleich laut** heißt hier: gleich laut bei deinem Anschlag. Beim Laden zählt, wie laut du zuletzt gespielt hast.
 - Beim Wechsel läuft das alte Profil weiter, bis das neue eingespielt ist: keine Lücke, kein Knacken.
 ![Gain-Reihe](docs/gain.png)
+
+![Sterne und Notiz](docs/sterne.png)
 
 - Zwischen zwei Gain-Stufen wird nicht bloß übergeblendet: Das sanftere Profil bekommt zunehmend mehr Eingangspegel, das schärfere
   weniger, sodass beide unterwegs gleich stark zerren. „Großer Sprung“ heißt: Die zwei Aufnahmen klingen recht verschieden.

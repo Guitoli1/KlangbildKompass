@@ -6,7 +6,7 @@ using kompass::EntryPtr;
 namespace
 {
 juce::String u (const char* s) { return juce::String::fromUTF8 (s); }
-enum Sort { byName = 1, cleanFirst, gainFirst, darkFirst, brightFirst, dynamicFirst, likeA, partnerBalanced, partnerClearer, partnerThicker };
+enum Sort { byName = 1, cleanFirst, gainFirst, darkFirst, brightFirst, dynamicFirst, likeA, starsFirst, partnerBalanced, partnerClearer, partnerThicker };
 }
 
 KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor& p)
@@ -19,7 +19,10 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     setupButton (tidyBtn, "", [this] { tidy.open(); });
     tidyBtn.setButtonText (u ("AUFRÄUMEN"));
     tidyBtn.setTooltip (u ("Doppelte und fast gleiche Profile finden und ausblenden"));
-    setupButton (favBtn, "Favoriten", [this] { favBtn.setToggleState (! favBtn.getToggleState(), juce::dontSendNotification); updateRows(); });
+    setupButton (favBtn, "STERNE", [this] { kb::RatingFilter::choose (lnf, favBtn, filter, [this] (kb::RatingFilter f) { setFilter (f); }); });
+    favBtn.setTooltip (u ("Nur zeigen, was du mit Sternen oder einer Notiz versehen hast"));
+    addChildComponent (ratingPopup);
+    kompass::Library::ratings().reload();
     setupButton (prevBtn, "Vorige", [this] { step (-1); });
     setupButton (nextBtn, "", [this] { step (1); });
     nextBtn.setButtonText (u ("NÄCHSTE"));
@@ -50,6 +53,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     addAndMakeVisible (search);
 
     sortBox.addItem ("Name", byName);
+    sortBox.addItem ("Beste zuerst", starsFirst);
     sortBox.addItem ("Clean zuerst", cleanFirst);
     sortBox.addItem ("High-Gain zuerst", gainFirst);
     sortBox.addItem (u ("Dunkel zuerst"), darkFirst);
@@ -98,7 +102,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
             tidyList.push_back (e);
             kb::TidyItem t;
             t.file = e->file; t.name = e->name; t.info = e->kind() + (e->folder.isNotEmpty() ? u (" · ") + e->folder : juce::String());
-            t.curve = e->m.loud; t.bright = e->m.bright; t.colour = kompass::gainColour (e->m.gain); t.favourite = kompass::Library::isFavourite (e->file);
+            t.curve = e->m.loud; t.bright = e->m.bright; t.colour = kompass::gainColour (e->m.gain); t.favourite = kompass::Library::ratings().stars (e->file) >= 3;
             list.push_back (std::move (t));
         }
         return list;
@@ -233,12 +237,14 @@ void KompassAudioProcessorEditor::rowMenu (int row)
     if (series) m.addItem (4, u ("Gain-Reihe öffnen"));
     else { m.addItem (1, "In Fach A laden"); m.addItem (2, "In Fach B laden"); m.addItem (5, "Als Gain-Stufe dazunehmen"); }
     m.addSeparator();
+    m.addItem (6, u ("Sterne und Notiz …"));
     m.addItem (3, "Im Finder zeigen");
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<KompassAudioProcessorEditor> (this), e = rows[(size_t) row]] (int r)
     {
         if (safe == nullptr) return;
         if (r == 1 || r == 2) { if (safe->proc.loadProfile (r - 1, e->file)) kompass::rememberAmp (e->file); }
         if (r == 3) e->file.revealToUser();
+        if (r == 6) for (int i = 0; i < (int) safe->rows.size(); ++i) if (safe->rows[(size_t) i]->file == e->file) { safe->rate (i); break; }
         if (r == 4) safe->openSeries (e->file);
         if (r == 5) { safe->addStep (e->file); safe->setMode (kompass::Display::gain); }
     });
@@ -409,8 +415,9 @@ void KompassAudioProcessorEditor::updateRows()
     for (auto& e : all)
     {
         if (kompass::hidden().has (e->file)) { ++hiddenCount; continue; }
-        if (favBtn.getToggleState() && ! kompass::Library::isFavourite (e->file)) continue;
-        const auto hay = e->folder + " " + e->name + " " + e->gear + " " + (e->measured ? e->kind() : juce::String());
+        const auto& rating = kompass::Library::ratings().get (e->file);
+        if (! filter.passes (rating)) continue;
+        const auto hay = e->folder + " " + e->name + " " + e->gear + " " + (e->measured ? e->kind() : juce::String()) + " " + rating.note;
         bool ok = true;
         for (auto& w : words) ok = ok && hay.containsIgnoreCase (w.unquoted());
         if (ok) rows.push_back (e);
@@ -425,6 +432,7 @@ void KompassAudioProcessorEditor::updateRows()
         case darkFirst:    sortBy ([] (const kompass::Entry& e) { return e.measured ? e.m.bright : 1.0e6f; }); break;
         case brightFirst:  sortBy ([] (const kompass::Entry& e) { return e.measured ? -e.m.bright : 1.0e6f; }); break;
         case dynamicFirst: sortBy ([] (const kompass::Entry& e) { return e.measured ? -e.m.dynamics : 1.0e6f; }); break;
+        case starsFirst:   sortBy ([] (const kompass::Entry& e) { return -kompass::Library::ratings().stars (e.file); }); break;
         case likeA:        if (view.slot[0].loaded) sortBy ([this] (const kompass::Entry& e) { return e.measured ? kompass::distance (e.m, view.slot[0].m) : 1.0e6f; }); break;
         default: break;
     }
@@ -453,6 +461,22 @@ void KompassAudioProcessorEditor::step (int delta)
     list.scrollToEnsureRowIsOnscreen (next);
 }
 
+void KompassAudioProcessorEditor::rate (int row)
+{
+    if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
+    const auto at = list.getRowPosition (row, true).translated (list.getX(), list.getY());
+    ratingPopup.open (kompass::Library::ratings(), rows[(size_t) row]->file, rows[(size_t) row]->name, { at.getX() + 34, at.getY() - 20 },
+                      [this] { if (filter.isOn() || sortBox.getSelectedId() == starsFirst) updateRows(); else { list.repaint(); display.repaint(); } });
+}
+
+void KompassAudioProcessorEditor::setFilter (kb::RatingFilter f)
+{
+    filter = f;
+    favBtn.setButtonText (f.text());
+    favBtn.setToggleState (f.isOn(), juce::dontSendNotification);
+    updateRows();
+}
+
 void KompassAudioProcessorEditor::listBoxItemClicked (int row, const juce::MouseEvent& e)
 {
     if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
@@ -460,8 +484,7 @@ void KompassAudioProcessorEditor::listBoxItemClicked (int row, const juce::Mouse
     if (dragging) return;
     if (e.x < 30)
     {
-        kompass::Library::toggleFavourite (rows[(size_t) row]->file);
-        if (favBtn.getToggleState()) updateRows(); else { list.repaintRow (row); display.repaint(); }
+        rate (row);
         return;
     }
     pick (row);
@@ -477,10 +500,8 @@ void KompassAudioProcessorEditor::paintListBoxItem (int row, juce::Graphics& g, 
     g.setColour (cream.withAlpha (0.08f));
     g.drawHorizontalLine (h - 1, 0.0f, (float) w);
 
-    juce::Path star;
-    star.addStar ({ 16.0f, (float) h * 0.5f }, 5, 3.4f, 8.0f);
-    if (kompass::Library::isFavourite (e.file)) { g.setColour (gold); g.fillPath (star); }
-    else { g.setColour (cream.withAlpha (0.35f)); g.strokePath (star, juce::PathStrokeType (1.0f)); }
+    const auto& rating = kompass::Library::ratings().get (e.file);
+    kb::paintRating (g, lnf, { 16.0f, (float) h * 0.5f }, rating);
 
     // Kleine Kurve, 60 Hz – 12 kHz
     const juce::Rectangle<float> mini ((float) w - 88.0f, 5.0f, 80.0f, (float) h - 11.0f);
@@ -520,7 +541,8 @@ void KompassAudioProcessorEditor::paintListBoxItem (int row, juce::Graphics& g, 
         for (auto& t : { e.gear, e.folder }) if (t.isNotEmpty()) sub << (sub.isEmpty() ? "" : u (" · ")) << t;
         if (sub.isNotEmpty()) sub = u ("· ") + sub;
     }
-    g.setColour (cream.withAlpha (0.5f));
+    if (rating.note.isNotEmpty()) sub = (x > tx ? u ("· ") : juce::String()) + rating.note;
+    g.setColour (rating.note.isNotEmpty() ? gold : cream.withAlpha (0.5f));
     g.drawText (sub, x, 21, juce::jmax (0, tx + tw - x), 16, juce::Justification::centredLeft, true);
 }
 

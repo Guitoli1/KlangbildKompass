@@ -339,7 +339,7 @@ void Display::paintMap (juce::Graphics& g)
     }
     for (auto& e : entries)
     {
-        const bool fav = Library::isFavourite (e->file);
+        const bool fav = Library::ratings().stars (e->file) >= 4;
         const auto pos = dotPosition (e->m);
         const float d = fav ? 9.0f : 7.0f;
         g.setColour (gainColour (e->m.gain).withAlpha (fav ? 1.0f : 0.75f));

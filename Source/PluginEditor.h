@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "VintageUI.h"
+#include "RatingUI.h"
 #include "Tidy.h"
 #include "GainView.h"
 #include "AmpPartner.h"
@@ -97,6 +98,7 @@ public:
     void refresh();                       // auch für Tests
     int getNumRows() override { return (int) rows.size(); }
 
+    void setFilter (kb::RatingFilter);               // auch für Tests
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -114,6 +116,7 @@ private:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void timerCallback() override;
+    void rate (int row);
     void updateRows();
     void pick (int row);
     void pick (kompass::EntryPtr);
@@ -151,6 +154,8 @@ private:
     std::array<juce::TextButton, 2> clearBtns;
     juce::TextEditor search;
     juce::ComboBox sortBox;
+    kb::RatingFilter filter;
+    kb::RatingPopup ratingPopup { lnf };
     juce::ListBox list { {}, this };
     kompass::Display display;
     kompass::GainView gainView { proc, lnf };
