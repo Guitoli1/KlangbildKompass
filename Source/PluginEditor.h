@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "VintageUI.h"
 #include "RatingUI.h"
+#include "BlindTest.h"
 #include "Tidy.h"
 #include "GainView.h"
 #include "AmpPartner.h"
@@ -99,6 +100,7 @@ public:
     int getNumRows() override { return (int) rows.size(); }
 
     void setFilter (kb::RatingFilter);               // auch für Tests
+    kb::BlindTest& getBlindTest() { return blind; }
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -117,6 +119,9 @@ private:
     void mouseDrag (const juce::MouseEvent&) override;
     void timerCallback() override;
     void rate (int row);
+    void setupBlindTest();
+    kb::BlindItem blindItem (const kompass::EntryPtr&) const;
+    void updateBlindButton();
     void updateRows();
     void pick (int row);
     void pick (kompass::EntryPtr);
@@ -149,7 +154,7 @@ private:
     int statusTicks = 0;
 
     juce::TextButton folderBtn, favBtn, prevBtn, nextBtn, loopBtn, resetBtn, sideBtn;
-    juce::TextButton tidyBtn;
+    juce::TextButton tidyBtn, blindBtn;
     std::array<juce::TextButton, 4> modeBtns;
     std::array<juce::TextButton, 2> clearBtns;
     juce::TextEditor search;
@@ -160,6 +165,9 @@ private:
     kompass::Display display;
     kompass::GainView gainView { proc, lnf };
     kb::Tidy tidy { lnf };
+    kb::BlindTest blind { lnf };
+    std::array<juce::File, 2> blindBefore;                           // was vor dem Blindtest in den Fächern lag
+    int blindMode = 0;
     std::map<juce::String, int> partners;                            // Rang je Profil, nur bei der Partnersuche
     juce::File partnerFile;                                          // für dieses Profil wurde zuletzt gesucht
     std::vector<kompass::EntryPtr> tidyList;

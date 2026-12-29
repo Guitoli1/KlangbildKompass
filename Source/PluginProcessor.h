@@ -55,6 +55,8 @@ public:
     gainrun::Series getSeries() const { const juce::ScopedLock sl (viewLock); return series; }
     bool hasSeries() const { const juce::ScopedLock sl (viewLock); return ! series.isEmpty(); }
     void setGainMode (bool);
+    bool isGainMode() const { return gainMode.load(); }
+    std::atomic<bool> blindTest { false };           // im Blindtest immer gleich laut, egal wie der Schalter steht
     std::atomic<int> seriesVersion { 0 };
 
     // Hörprobe: die zuletzt gespielten Takte in Schleife
@@ -77,6 +79,7 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;
+    bool isNormalised() const { return blindTest.load() || pNorm->load() > 0.5f; }
     void pump();                                     // geladene Profile an den Audio-Thread geben, alte abholen
     void updateView (bool force);
     void updateAlignment();

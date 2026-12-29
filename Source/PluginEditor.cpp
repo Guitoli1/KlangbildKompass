@@ -23,6 +23,8 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     favBtn.setTooltip (u ("Nur zeigen, was du mit Sternen oder einer Notiz versehen hast"));
     addChildComponent (ratingPopup);
     kompass::Library::ratings().reload();
+    setupButton (blindBtn, "Blindtest", [this] { blind.open(); });
+    blindBtn.setTooltip (u ("Zwei bis vier Profile ohne Namen vergleichen und nur nach Gehör bewerten"));
     setupButton (prevBtn, "Vorige", [this] { step (-1); });
     setupButton (nextBtn, "", [this] { step (1); });
     nextBtn.setButtonText (u ("NÄCHSTE"));
@@ -111,6 +113,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     tidy.onAudition = [this] (const juce::File& f) { proc.loadProfile (target, f); };
     tidy.onChanged = [this] { updateRows(); };
     addChildComponent (tidy);
+    setupBlindTest();
     kompass::hidden().reload();
 
     addKnob ("in", "EINGANG");
@@ -143,6 +146,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
 KompassAudioProcessorEditor::~KompassAudioProcessorEditor()
 {
     stopTimer();
+    blind.finish();                                                  // mitten im Test geschlossen: alles wie vorher
     list.removeMouseListener (this);
     setLookAndFeel (nullptr);
 }
@@ -236,6 +240,7 @@ void KompassAudioProcessorEditor::rowMenu (int row)
     const bool series = gainrun::isSeriesFile (rows[(size_t) row]->file);
     if (series) m.addItem (4, u ("Gain-Reihe öffnen"));
     else { m.addItem (1, "In Fach A laden"); m.addItem (2, "In Fach B laden"); m.addItem (5, "Als Gain-Stufe dazunehmen"); }
+    if (! series && rows[(size_t) row]->measured) m.addItem (7, blind.isPicked (rows[(size_t) row]->file) ? "Aus dem Blindtest nehmen" : "In den Blindtest");
     m.addSeparator();
     m.addItem (6, u ("Sterne und Notiz …"));
     m.addItem (3, "Im Finder zeigen");
@@ -244,6 +249,7 @@ void KompassAudioProcessorEditor::rowMenu (int row)
         if (safe == nullptr) return;
         if (r == 1 || r == 2) { if (safe->proc.loadProfile (r - 1, e->file)) kompass::rememberAmp (e->file); }
         if (r == 3) e->file.revealToUser();
+        if (r == 7 && ! safe->blind.toggle (safe->blindItem (e))) safe->say (u ("Mehr als vier passen nicht in einen Blindtest"));
         if (r == 6) for (int i = 0; i < (int) safe->rows.size(); ++i) if (safe->rows[(size_t) i]->file == e->file) { safe->rate (i); break; }
         if (r == 4) safe->openSeries (e->file);
         if (r == 5) { safe->addStep (e->file); safe->setMode (kompass::Display::gain); }
@@ -467,6 +473,79 @@ void KompassAudioProcessorEditor::rate (int row)
     const auto at = list.getRowPosition (row, true).translated (list.getX(), list.getY());
     ratingPopup.open (kompass::Library::ratings(), rows[(size_t) row]->file, rows[(size_t) row]->name, { at.getX() + 34, at.getY() - 20 },
                       [this] { if (filter.isOn() || sortBox.getSelectedId() == starsFirst) updateRows(); else { list.repaint(); display.repaint(); } });
+}
+
+kb::BlindItem KompassAudioProcessorEditor::blindItem (const EntryPtr& e) const { return { e->file, e->name, e->kind() + (e->folder.isNotEmpty() ? u (" · ") + e->folder : juce::String()), kompass::gainColour (e->m.gain), e->m.loud }; }
+void KompassAudioProcessorEditor::updateBlindButton()
+{
+    const int n = blind.numPicks();
+    blindBtn.setButtonText (n > 0 ? "BLINDTEST " + juce::String (n) : juce::String ("BLINDTEST"));
+    blindBtn.setToggleState (n > 0, juce::dontSendNotification);
+}
+
+void KompassAudioProcessorEditor::setupBlindTest()
+{
+    blind.word = "Profile";
+    blind.ratings = &kompass::Library::ratings();
+    blind.onPicksChanged = [this] { updateBlindButton(); updateRows(); };
+    blind.propose = [this] (kb::BlindTest::Source source, int count, juce::String& problem)
+    {
+        refresh();
+        const auto& a = view.slot[0];
+        std::vector<EntryPtr> list;
+        for (auto& e : source == kb::BlindTest::random ? rows : all)
+        {
+            if (! e->measured || gainrun::isSeriesFile (e->file) || kompass::hidden().has (e->file)) continue;
+            if (source == kb::BlindTest::favourites && kompass::Library::ratings().stars (e->file) == 0) continue;
+            list.push_back (e);
+        }
+        std::vector<kb::BlindItem> r;
+        if (source == kb::BlindTest::similar && ! a.loaded) { problem = u ("Lade erst ein Profil in Fach A"); return r; }
+        if (list.size() < 2) { problem = source == kb::BlindTest::favourites ? u ("Vergib erst ein paar Sterne, dann treten deine Lieblinge an") : u ("Dafür stehen zu wenige in der Liste"); return r; }
+
+        std::vector<int> order ((size_t) list.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = (int) i;
+        juce::Random rng { juce::Time::currentTimeMillis() };
+        for (size_t i = order.size() - 1; i > 0; --i) std::swap (order[i], order[(size_t) rng.nextInt ((int) i + 1)]);
+        const auto apart = [&list] (int x, int y) { return kompass::distance (list[(size_t) x]->m, list[(size_t) y]->m); };
+        if (source == kb::BlindTest::favourites)
+            std::stable_sort (order.begin(), order.end(), [&] (int x, int y) { return kompass::Library::ratings().stars (list[(size_t) x]->file) > kompass::Library::ratings().stars (list[(size_t) y]->file); });
+        if (source == kb::BlindTest::similar)
+        {
+            int own = -1;
+            for (size_t i = 0; i < list.size(); ++i) if (list[i]->file == a.file) own = (int) i;
+            if (own < 0) { problem = u ("A liegt nicht in der Sammlung"); return r; }
+            std::stable_sort (order.begin(), order.end(), [&] (int x, int y) { return (x == own ? -1.0f : apart (own, x)) < (y == own ? -1.0f : apart (own, y)); });
+        }
+        // Nur Vergleichbares: Profile mit Box gegen Profile mit Box, solche ohne unter sich
+        const bool cab = list[(size_t) order[0]]->m.cab > 0.5f;
+        order.erase (std::remove_if (order.begin(), order.end(), [&] (int i) { return (list[(size_t) i]->m.cab > 0.5f) != cab; }), order.end());
+        for (int i : kb::pickDistinct (order, count, 0.8f, apart)) r.push_back (blindItem (list[(size_t) i]));
+        return r;
+    };
+    blind.onBegin = [this]
+    {
+        refresh();
+        for (size_t s = 0; s < 2; ++s) blindBefore[s] = view.slot[s].loaded ? view.slot[s].file : juce::File();
+        blindMode = (int) display.getMode() == kompass::Display::gain || proc.isGainMode() ? (int) kompass::Display::gain : (int) display.getMode();
+        proc.blindTest = true;
+        if (blindMode == kompass::Display::gain) setMode (kompass::Display::curve);
+        proc.clearProfile (1);
+    };
+    blind.onEnd = [this]
+    {
+        proc.blindTest = false;
+        for (int s = 0; s < 2; ++s)
+            if (blindBefore[(size_t) s] != juce::File()) proc.loadProfile (s, blindBefore[(size_t) s]); else proc.clearProfile (s);
+        setMode ((kompass::Display::Mode) blindMode);
+        setTarget (0);
+    };
+    blind.onPlay = [this] (const juce::File& f) { proc.loadProfile (0, f); };
+    blind.onChoose = [this] (const juce::File& f) { proc.loadProfile (0, f); kompass::rememberAmp (f); };
+    blind.onLoop = [this] { proc.setLoop (! proc.isLooping()); updateLoopButton(); };
+    blind.isLooping = [this] { return proc.isLooping(); };
+    addChildComponent (blind);
+    updateBlindButton();
 }
 
 void KompassAudioProcessorEditor::setFilter (kb::RatingFilter f)
@@ -800,8 +879,9 @@ void KompassAudioProcessorEditor::resized()
     sortBox.setBounds (tools);
     l.removeFromTop (8);
     auto foot = l.removeFromBottom (34);
-    nextBtn.setBounds (foot.removeFromRight (150));
-    prevBtn.setBounds (foot.removeFromLeft (150));
+    nextBtn.setBounds (foot.removeFromRight (94));
+    prevBtn.setBounds (foot.removeFromLeft (94));
+    blindBtn.setBounds (foot.reduced (6, 0));
     countArea = l.removeFromBottom (24);
     list.setBounds (l);
 
@@ -823,6 +903,7 @@ void KompassAudioProcessorEditor::resized()
     display.setBounds (w);
     gainView.setBounds (w);
     tidy.setBounds (faceplate.reduced (8));
+    blind.setBounds (faceplate.reduced (8));
     auto right = bottom.removeFromRight (190).withTrimmedTop (8);
     for (auto* b : { &editSwitch, &normSwitch, &phaseSwitch }) b->setBounds (right.removeFromTop (36).withTrimmedLeft (62));
     right.removeFromTop (8);

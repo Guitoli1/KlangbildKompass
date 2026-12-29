@@ -132,7 +132,7 @@ bool KompassAudioProcessor::loadProfile (int s, const juce::File& file)
     playLevel = juce::jlimit (-45.0f, -12.0f, recorder.level (playLevel - pIn->load()) + pIn->load());
     auto v = std::make_unique<Voice>();
     v->norm = juce::Decibels::decibelsToGain (juce::jlimit (-30.0f, 30.0f, targetLufs - kompass::loudnessAt (item.m, playLevel)));
-    v->gain = pNorm->load() > 0.5f ? v->norm : 1.0f;
+    v->gain = isNormalised() ? v->norm : 1.0f;
     v->hold.assign (4096, 0.0);
     info = {};
     info.loaded = true;
@@ -179,7 +179,7 @@ void KompassAudioProcessor::setSeries (gainrun::Series s)
         playLevel = juce::jlimit (-45.0f, -12.0f, recorder.level (playLevel - pIn->load()) + pIn->load());
         auto v = std::make_unique<Voice>();
         v->norm = juce::Decibels::decibelsToGain (juce::jlimit (-30.0f, 30.0f, targetLufs - kompass::loudnessAt (s.steps[(size_t) s.middle()].m, playLevel)));
-        v->gain = pNorm->load() > 0.5f ? v->norm : 1.0f;
+        v->gain = isNormalised() ? v->norm : 1.0f;
         v->hold.assign (4096, 0.0);
         v->nam = std::move (nam);
         c.queued = std::move (v); c.wanted = true; c.clearTicks = 0;
@@ -278,7 +278,7 @@ void KompassAudioProcessor::timerCallback() { pump(); updateView (false); }
 void KompassAudioProcessor::updateView (bool force)
 {
     const juce::ScopedLock sl (viewLock);
-    std::vector<float> snap { pBlend->load(), pPhase->load(), pEdit->load(), pNorm->load() };
+    std::vector<float> snap { pBlend->load(), pPhase->load(), pEdit->load(), isNormalised() ? 1.0f : 0.0f };
     for (auto& side : chainParams) for (auto* p : side) snap.push_back (p->load());
     if (! force && snap == lastSnapshot) return;
     lastSnapshot = snap;
@@ -290,7 +290,7 @@ void KompassAudioProcessor::updateView (bool force)
     {
         irtools::Buf ir (kompass::impulseLength + maxAlign, 0.0f);
         const float bl = pBlend->load() * 0.01f, half = juce::MathConstants<float>::halfPi;
-        const bool norm = pNorm->load() > 0.5f;
+        const bool norm = isNormalised();
         auto add = [&] (const SlotInfo& s, float w, int delay)
         {
             if (norm) w *= juce::Decibels::decibelsToGain (targetLufs - kompass::loudnessAt (s.m, playLevel));
@@ -346,7 +346,7 @@ void KompassAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
             if (c.cur != nullptr)
             {
                 c.cur->nam->prepare (sr, maxBlock);
-                c.cur->gain = pNorm->load() > 0.5f ? c.cur->norm : 1.0f;
+                c.cur->gain = isNormalised() ? c.cur->norm : 1.0f;
                 std::fill (c.cur->hold.begin(), c.cur->hold.end(), 0.0);
             }
             c.out.assign ((size_t) maxBlock, 0.0); c.tmp.assign ((size_t) maxBlock, 0.0);
@@ -449,7 +449,7 @@ void KompassAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     smIn.setTargetValue (juce::Decibels::decibelsToGain (pIn->load()));
     smOut.setTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     smLoop.setTargetValue (loopOn ? 1.0f : 0.0f);
-    const bool normalise = pNorm->load() > 0.5f;
+    const bool normalise = isNormalised();
     const float gain = pGain->load() * 0.01f;
     const float gateDb = pGate->load(), gateThr = juce::Decibels::decibelsToGain (gateDb);
     const bool gateOn = gateDb > gateOff + 0.05f;
