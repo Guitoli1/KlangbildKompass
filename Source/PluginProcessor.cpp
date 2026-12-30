@@ -141,6 +141,7 @@ bool KompassAudioProcessor::loadProfile (int s, const juce::File& file)
     info.m = item.m;
     info.details = juce::String (kompass::gainName (item.m.gain)) + " " + juce::String (juce::roundToInt (item.m.gain))
                  + u (" · Dynamik ") + juce::String (juce::roundToInt (item.m.dynamics)) + " %" + u (item.m.cab > 0.5f ? " · mit Box" : " · ohne Box");
+    if (nam->a2) info.details << u (" · A2");
     if (nam->isResampling()) info.details << u (" · ") << num (nam->modelRate / 1000.0, 1) << " kHz";
     v->nam = std::move (nam);
 

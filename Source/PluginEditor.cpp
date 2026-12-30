@@ -6,7 +6,7 @@ using kompass::EntryPtr;
 namespace
 {
 juce::String u (const char* s) { return juce::String::fromUTF8 (s); }
-enum Sort { byName = 1, cleanFirst, gainFirst, darkFirst, brightFirst, dynamicFirst, likeA, starsFirst, partnerBalanced, partnerClearer, partnerThicker };
+enum Sort { byName = 1, cleanFirst, gainFirst, darkFirst, brightFirst, dynamicFirst, likeA, starsFirst, a2First, partnerBalanced, partnerClearer, partnerThicker };
 }
 
 KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor& p)
@@ -62,6 +62,7 @@ KompassAudioProcessorEditor::KompassAudioProcessorEditor (KompassAudioProcessor&
     sortBox.addItem ("Hell zuerst", brightFirst);
     sortBox.addItem ("Dynamisch zuerst", dynamicFirst);
     sortBox.addItem (u ("Ähnlich wie A"), likeA);
+    sortBox.addItem ("A2-Profile zuerst", a2First);
     sortBox.addSeparator();
     sortBox.addSectionHeading ("Partner zum Mischen");
     sortBox.addItem ("Partner: ausgewogen", partnerBalanced);
@@ -438,6 +439,7 @@ void KompassAudioProcessorEditor::updateRows()
         case darkFirst:    sortBy ([] (const kompass::Entry& e) { return e.measured ? e.m.bright : 1.0e6f; }); break;
         case brightFirst:  sortBy ([] (const kompass::Entry& e) { return e.measured ? -e.m.bright : 1.0e6f; }); break;
         case dynamicFirst: sortBy ([] (const kompass::Entry& e) { return e.measured ? -e.m.dynamics : 1.0e6f; }); break;
+        case a2First:      sortBy ([] (const kompass::Entry& e) { return e.a2 ? 0 : 1; }); break;
         case starsFirst:   sortBy ([] (const kompass::Entry& e) { return -kompass::Library::ratings().stars (e.file); }); break;
         case likeA:        if (view.slot[0].loaded) sortBy ([this] (const kompass::Entry& e) { return e.measured ? kompass::distance (e.m, view.slot[0].m) : 1.0e6f; }); break;
         default: break;
@@ -604,7 +606,15 @@ void KompassAudioProcessorEditor::paintListBoxItem (int row, juce::Graphics& g, 
     const int tx = 32, tw = w - 88 - tx - 8;
     g.setColour (cream);
     g.setFont (lnf.labelFontRegular (15.0f));
-    g.drawText ((isA ? "A  " : isB ? "B  " : "") + e.name, tx, 3, tw, 20, juce::Justification::centredLeft, true);
+    const auto title = (isA ? "A  " : isB ? "B  " : "") + e.name;
+    const int room = e.a2 ? tw - 30 : tw;
+    g.drawText (title, tx, 3, room, 20, juce::Justification::centredLeft, true);
+    if (e.a2)                                                        // neuere Bauart, braucht weniger Rechenleistung
+    {
+        const auto badge = juce::Rectangle<float> (24.0f, 14.0f).withPosition ((float) (tx + juce::jmin (room, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), title)) + 6), 6.0f);
+        g.setColour (gold); g.fillRoundedRectangle (badge, 3.0f);
+        g.setColour (ink); g.setFont (lnf.labelFont (10.5f, 0.06f)); g.drawText ("A2", badge, juce::Justification::centred);
+    }
     g.setColour (cream.withAlpha (0.5f));
     g.setFont (lnf.labelFontRegular (12.0f));
     juce::String sub = e.broken ? u ("nicht lesbar") : ! e.measured ? u ("wird noch gemessen …") : juce::String();
